@@ -1,11 +1,11 @@
-# Brief: Vesper Java mod (minecraft-mod)
+# Brief: Rosty Java mod (minecraft-mod)
 
 You are the Java mod team. Build the entire `minecraft-mod/` tree. Work ONLY in
 `minecraft-mod/` and `docs/`. Do not touch `launcher/`.
 
 ## Context
 
-Vesper is a Minecraft Java Edition client: a Rust launcher plus Java mods. The
+Rosty is a Minecraft Java Edition client: a Rust launcher plus Java mods. The
 mods provide an in-game mod menu, a HUD editor, and persistent keybindings that
 sync with the launcher. The game stays original Mojang Minecraft.
 
@@ -16,7 +16,7 @@ define the exact JSON schema and the well-known ids.
 
 ## The contract (must match exactly)
 
-Sync file: `vesper-sync.json` in the game/instance directory.
+Sync file: `rosty-sync.json` in the game/instance directory.
 
 - `schema_version`: int, currently **1**. On load, reject a larger version;
   migrate older ones.
@@ -31,9 +31,9 @@ Sync file: `vesper-sync.json` in the game/instance directory.
 - `theme`: `{background, surface, primary, accent, text, text_secondary}` hex strings.
 
 Well-known ids are in `launcher/crates/core/src/ids.rs` (hud element ids, feature
-ids, action ids). Mirror them as Java constants in a `dev.vesper.sync.Ids`
+ids, action ids). Mirror them as Java constants in a `dev.rosty.sync.Ids`
 class. Default hotkeys/HUD are in `launcher/crates/profiles/src/defaults.rs`;
-mirror them in `dev.vesper.sync.Defaults`.
+mirror them in `dev.rosty.sync.Defaults`.
 
 Merge semantics (mirror `merge()` in `sync.rs`): map fields merge per-key
 (incoming wins on collision, base keeps absent keys); scalars come from incoming.
@@ -56,15 +56,15 @@ Gradle multi-project with modules `common`, `fabric`, `forge`, `neoforge`.
 
 ### common (no Minecraft dependency; pure Java + a JSON lib)
 
-Package `dev.vesper.*`. Contains:
-- `dev.vesper.sync.SyncPayload` + all record/class types above, with Gson or
+Package `dev.rosty.*`. Contains:
+- `dev.rosty.sync.SyncPayload` + all record/class types above, with Gson or
   Jackson serialization matching the JSON schema exactly. Choose one JSON lib
   and use it consistently.
-- `dev.vesper.sync.SyncFile` — load/save/merge + `SyncFile.reconcile` helpers.
-- `dev.vesper.sync.Ids`, `dev.vesper.sync.Defaults`.
-- `dev.vesper.config.VesperConfig` — in-memory config (hotkeys, hud, features,
+- `dev.rosty.sync.SyncFile` — load/save/merge + `SyncFile.reconcile` helpers.
+- `dev.rosty.sync.Ids`, `dev.rosty.sync.Defaults`.
+- `dev.rosty.config.RostyConfig` — in-memory config (hotkeys, hud, features,
   graphics, theme) with change listeners, auto-save, and `fromSync`/`toSync`.
-- `dev.vesper.hud.HudElementModel`, `dev.vesper.keybind.KeyBinding` domain types.
+- `dev.rosty.hud.HudElementModel`, `dev.rosty.keybind.KeyBinding` domain types.
 - Unit tests for merge, roundtrip, defaults, key-conflict detection.
 
 ### fabric (buildable; primary target)
@@ -78,7 +78,7 @@ a `ClientModInitializer` entrypoint, and:
   coords, ping, CPS, clock, memory). Others may be stubs with an honest
   "not implemented" marker, but FPS/coords/clock/ping/CPS must render real data.
 - Drag-and-drop HUD editor screen (scale, position, color, background toggles).
-- Persistent config: load `vesper-sync.json` on start, write atomically on
+- Persistent config: load `rosty-sync.json` on start, write atomically on
   change, and keep working with the launcher closed.
 - `ClientTickEvents` to apply `graphics.fps_limit`/`vsync` where possible.
 

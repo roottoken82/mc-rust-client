@@ -1,6 +1,6 @@
 # Architecture
 
-Vesper is a modular monorepo split into a Rust launcher and Java mods.
+Rosty is a modular monorepo split into a Rust launcher and Java mods.
 
 ## Rust launcher
 
@@ -51,9 +51,9 @@ discovery.
 ## Cross-language contract
 
 The launcher and the mod exchange settings through an atomically-written,
-versioned JSON file per instance: `vesper-sync.json` in the game directory.
+versioned JSON file per instance: `rosty-sync.json` in the game directory.
 The format and well-known IDs are defined in `launcher/crates/core/src/sync.rs`
-and mirrored in `minecraft-mod/common/src/main/java/dev/vesper/sync/`.
+and mirrored in `minecraft-mod/common/src/main/java/dev/rosty/sync/`.
 
 Rules:
 

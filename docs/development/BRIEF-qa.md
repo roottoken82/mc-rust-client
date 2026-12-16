@@ -20,7 +20,7 @@ modify product code — you build, run, test, and report.
    `cargo build -p app --release` succeeds). Pull latest `main` first
    (`git pull --ff-only origin main`).
 2. **Build & launch**: `cargo build -p app --release`, then run
-   `launcher/target/release/vesper` with `DISPLAY=:0`. Wait for the window.
+   `launcher/target/release/rosty` with `DISPLAY=:0`. Wait for the window.
 3. **Sight check**: screenshot, inspect for rendering errors, wrong colors,
    clipped text, overlap. Click every visible menu/button; test input fields,
    dropdowns, navigation, dialogs; resize the window; scroll; check DPI.

@@ -1,0 +1,11 @@
+{
+  "category.rosty": "Rosty",
+  "key.rosty.zoom": "Zoom (hold)",
+  "key.rosty.open_mod_menu": "Open Rosty menu",
+  "key.rosty.toggle_hud": "Toggle HUD",
+  "key.rosty.open_hud_editor": "Open HUD editor",
+  "key.rosty.toggle_sprint": "Toggle sprint",
+  "key.rosty.fullbright": "Toggle fullbright",
+  "screen.rosty.menu": "Rosty Menu",
+  "screen.rosty.hud_editor": "Rosty HUD Editor"
+}

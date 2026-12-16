@@ -6,7 +6,7 @@ pub enum ProfilesError {
     Storage(#[from] storage::StorageError),
 
     #[error("core error: {0}")]
-    Core(#[from] vesper_core::CoreError),
+    Core(#[from] rosty_core::CoreError),
 
     #[error("I/O error at {path}: {source}")]
     Io {

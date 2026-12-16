@@ -1,11 +1,11 @@
-# Vesper — user guide
+# Rosty — user guide
 
 ## First launch
 
-1. Start `vesper` (or `vesper.exe`). The launcher opens in portable mode by
+1. Start `rosty` (or `rosty.exe`). The launcher opens in portable mode by
    default; switch to a standard data directory under Settings if you prefer.
 2. Open **Accounts** and click **Sign in with Microsoft**. A device code is
-   shown; visit the URL, enter the code, and approve. Vesper checks that the
+   shown; visit the URL, enter the code, and approve. Rosty checks that the
    account owns Minecraft.
 3. Open **Profiles** → **New profile**: pick a name, Minecraft version, loader
    (Vanilla / Forge / NeoForge / Fabric / Quilt), memory and Java options.
@@ -17,7 +17,7 @@ resolves the Java runtime, downloads the version's libraries and assets (with
 progress in **Downloads**), writes the settings sync file, and starts the game.
 
 - Vanilla profiles start the plain game (no in-game features).
-- Loader profiles install the Vesper mod automatically; the mod adds the
+- Loader profiles install the Rosty mod automatically; the mod adds the
   in-game mod menu, HUD and keybindings.
 
 ## In-game

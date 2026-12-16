@@ -33,7 +33,7 @@ Honest, up-to-date list of what is not done or cannot be verified here.
 - Token storage: encrypted at rest (AES-256-GCM; machine key or passphrase).
   OS-keychain integration (Windows DPAPI / Linux secret service) not yet wired.
 - Microsoft sign-in requires the operator's Azure AD public-client registration
-  (`VESPER_MS_CLIENT_ID`); not bundled.
+  (`ROSTY_MS_CLIENT_ID`); not bundled.
 
 ## Known review findings
 

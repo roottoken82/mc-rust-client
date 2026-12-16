@@ -28,7 +28,7 @@ Needs a real Microsoft account, GPU or native GUI:
 
 1. Sign in (device code), verify ownership check.
 2. Vanilla launch of a recent release.
-3. Fabric launch with the Vesper mod; open mod menu, move HUD, set hotkeys.
+3. Fabric launch with the Rosty mod; open mod menu, move HUD, set hotkeys.
 4. Restart game → hotkeys/HUD persisted (launcher closed too).
 5. Switch version/profile → compatible settings carried over.
 6. Import a `.mrpack` and start it.

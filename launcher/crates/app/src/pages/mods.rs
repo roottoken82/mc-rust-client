@@ -240,10 +240,10 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
     }
 }
 
-fn source_label(entry: &vesper_core::model::ModEntry) -> String {
+fn source_label(entry: &rosty_core::model::ModEntry) -> String {
     match entry.source {
-        vesper_core::model::ModSource::Modrinth => "Modrinth".to_string(),
-        vesper_core::model::ModSource::CurseForge => "CurseForge".to_string(),
-        vesper_core::model::ModSource::Local => "local file".to_string(),
+        rosty_core::model::ModSource::Modrinth => "Modrinth".to_string(),
+        rosty_core::model::ModSource::CurseForge => "CurseForge".to_string(),
+        rosty_core::model::ModSource::Local => "local file".to_string(),
     }
 }

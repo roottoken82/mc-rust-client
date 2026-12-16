@@ -18,7 +18,7 @@ edition = "2024"
 license = "MIT"
 
 [workspace.dependencies]
-vesper_core = { path = "crates/core" }
+rosty_core = { path = "crates/core" }
 storage = { path = "crates/storage" }
 profiles = { path = "crates/profiles" }
 platform = { path = "crates/platform" }

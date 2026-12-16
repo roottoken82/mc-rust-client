@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Format tag for theme import/export JSON.
-pub const THEME_FORMAT: &str = "vesper-theme";
+pub const THEME_FORMAT: &str = "rosty-theme";
 /// Bump on any breaking change to the theme schema (import/export + sync).
 pub const THEME_VERSION: u32 = 1;
 

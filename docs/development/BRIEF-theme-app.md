@@ -24,7 +24,7 @@ REMOVED `ThemeSettings` and does NOT compile — fix that as part of this work.
    theme marker, per-color editing (incl. gradient start/end) with hex
    validation, "create custom theme" (copy active, editable name+colors),
    "save" (into custom_themes), import/export a theme as JSON (format
-   `vesper-theme`, version 1), and "reset to Classic".
+   `rosty-theme`, version 1), and "reset to Classic".
 5. Write the active theme into the profile sync payload
    (`client_settings.theme`) on save so the mod receives it.
 6. `cargo build -p app` must succeed. Add a unit test for theme import/export

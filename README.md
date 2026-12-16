@@ -1,4 +1,4 @@
-# Vesper
+# Rosty
 
 A modern, fully independent Minecraft Java Edition client.
 
@@ -10,7 +10,7 @@ A modern, fully independent Minecraft Java Edition client.
   launcher.
 
 The game remains the original Minecraft Java Edition, launched with an
-appropriate JVM. Vesper adds its own identity, design, menus, HUD and settings.
+appropriate JVM. Rosty adds its own identity, design, menus, HUD and settings.
 
 ## Status
 
@@ -42,5 +42,5 @@ cd minecraft-mod
 
 ## License
 
-See [LICENSE](LICENSE). Vesper does not distribute any Minecraft, Mojang,
+See [LICENSE](LICENSE). Rosty does not distribute any Minecraft, Mojang,
 Forge, NeoForge, Fabric, CurseForge or Modrinth files.

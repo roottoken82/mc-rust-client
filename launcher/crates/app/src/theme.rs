@@ -1,6 +1,6 @@
-//! Vesper design system: egui visuals, frames, gradients and reusable controls.
+//! Rosty design system: egui visuals, frames, gradients and reusable controls.
 //!
-//! Every color is resolved from the shared [`vesper_core::theme::Theme`]
+//! Every color is resolved from the shared [`rosty_core::theme::Theme`]
 //! semantic tokens. No palette values live here.
 
 use std::f32::consts::PI;
@@ -12,7 +12,7 @@ use egui::{
     Response, RichText, Sense, Stroke, StrokeKind, TextStyle, Ui, Visuals, vec2,
 };
 use serde::{Deserialize, Serialize};
-use vesper_core::theme::{
+use rosty_core::theme::{
     self as core_theme, THEME_FORMAT, THEME_VERSION, Theme as CoreTheme,
 };
 
@@ -121,7 +121,7 @@ impl Theme {
         )
     }
 
-    /// Install the Vesper visual language on an egui context.
+    /// Install the Rosty visual language on an egui context.
     pub fn apply(&self, ctx: &Context) {
         ctx.set_theme(egui::ThemePreference::Dark);
         let mut visuals = Visuals::dark();
@@ -695,7 +695,7 @@ struct ThemeExport {
     theme: CoreTheme,
 }
 
-/// Serialize a theme into the `vesper-theme` JSON envelope (version 1).
+/// Serialize a theme into the `rosty-theme` JSON envelope (version 1).
 pub fn export_theme_json(theme: &CoreTheme) -> Result<String, String> {
     validate_core_theme(theme)?;
     serde_json::to_string_pretty(&ThemeExport {
@@ -706,7 +706,7 @@ pub fn export_theme_json(theme: &CoreTheme) -> Result<String, String> {
     .map_err(|err| format!("could not serialize theme: {err}"))
 }
 
-/// Parse and validate a `vesper-theme` JSON document (version 1).
+/// Parse and validate a `rosty-theme` JSON document (version 1).
 pub fn import_theme_json(input: &str) -> Result<CoreTheme, String> {
     let envelope: ThemeExport =
         serde_json::from_str(input).map_err(|err| format!("invalid theme JSON: {err}"))?;
@@ -729,7 +729,7 @@ pub fn import_theme_json(input: &str) -> Result<CoreTheme, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vesper_core::theme::{PRESET_IDS, builtin, builtin_themes, classic};
+    use rosty_core::theme::{PRESET_IDS, builtin, builtin_themes, classic};
 
     #[test]
     fn preset_lookup_covers_builtins() {
@@ -764,12 +764,12 @@ mod tests {
         theme.colors.accent_end = "#ABCDEF".to_string();
 
         let json = export_theme_json(&theme).expect("export succeeds");
-        assert!(json.contains("\"format\": \"vesper-theme\""));
+        assert!(json.contains("\"format\": \"rosty-theme\""));
         assert!(json.contains("\"version\": 1"));
         let imported = import_theme_json(&json).expect("import succeeds");
         assert_eq!(imported, theme);
 
-        let bad_format = json.replace("vesper-theme", "other-theme");
+        let bad_format = json.replace("rosty-theme", "other-theme");
         assert!(import_theme_json(&bad_format).is_err());
         let bad_version = json.replace("\"version\": 1", "\"version\": 2");
         assert!(import_theme_json(&bad_version).is_err());

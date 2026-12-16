@@ -1,10 +1,10 @@
 //! The versioned Rust⇄Java settings contract.
 //!
-//! A single JSON file per instance (`vesper-sync.json`) is the exchange point.
+//! A single JSON file per instance (`rosty-sync.json`) is the exchange point.
 //! Both sides write it atomically (temp file + rename) and merge by the rules
 //! in [`merge`]. The well-known keys live in [`crate::ids`].
 //!
-//! Mirror: `minecraft-mod/common/.../dev/vesper/sync/` — keep in lockstep.
+//! Mirror: `minecraft-mod/common/.../dev/rosty/sync/` — keep in lockstep.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -19,7 +19,7 @@ use crate::{CoreError, Result, theme::Theme};
 pub const SCHEMA_VERSION: u32 = 1;
 
 /// File name inside the instance (game) directory.
-pub const SYNC_FILE_NAME: &str = "vesper-sync.json";
+pub const SYNC_FILE_NAME: &str = "rosty-sync.json";
 
 /// Who last wrote the file. Drives merge direction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
@@ -669,7 +669,7 @@ mod tests {
 
     #[test]
     fn save_and_load_are_inverse() {
-        let dir = std::env::temp_dir().join(format!("vesper-sync-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rosty-sync-{}", std::process::id()));
         let path = dir.join(SYNC_FILE_NAME);
         let _ = std::fs::remove_dir_all(&dir);
         let mut p = SyncPayload::new(Writer::Mod);
@@ -682,13 +682,13 @@ mod tests {
 
     #[test]
     fn load_missing_is_none() {
-        let path = std::env::temp_dir().join(format!("vesper-missing-{}.json", std::process::id()));
+        let path = std::env::temp_dir().join(format!("rosty-missing-{}.json", std::process::id()));
         assert!(load(&path).unwrap().is_none());
     }
 
     #[test]
     fn load_normalizes_and_tolerates_unknown_enum_and_null_map_values() {
-        let dir = std::env::temp_dir().join(format!("vesper-sync-tolerant-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rosty-sync-tolerant-{}", std::process::id()));
         let path = dir.join(SYNC_FILE_NAME);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
@@ -772,7 +772,7 @@ mod tests {
     fn rejects_future_schema() {
         let mut p = SyncPayload::new(Writer::Launcher);
         p.schema_version = SCHEMA_VERSION + 99;
-        let dir = std::env::temp_dir().join(format!("vesper-future-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rosty-future-{}", std::process::id()));
         let path = dir.join(SYNC_FILE_NAME);
         save(&path, &p).unwrap();
         assert!(load(&path).is_err());

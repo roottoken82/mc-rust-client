@@ -80,7 +80,7 @@ mod tests {
 
     #[test]
     fn spawn_error_redacts_token_arguments() {
-        let mut cmd = Command::new("/nonexistent/vesper-java");
+        let mut cmd = Command::new("/nonexistent/rosty-java");
         cmd.arg("--accessToken")
             .arg("super-secret-access-token")
             .arg("--session")
@@ -89,7 +89,7 @@ mod tests {
             .arg("Steve");
         let err = spawn(&mut cmd).unwrap_err();
         let text = err.to_string();
-        assert!(text.contains("/nonexistent/vesper-java"), "{text}");
+        assert!(text.contains("/nonexistent/rosty-java"), "{text}");
         assert!(text.contains("--accessToken"), "{text}");
         assert!(text.contains("--session"), "{text}");
         assert!(text.contains("<redacted>"), "{text}");

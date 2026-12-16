@@ -11,7 +11,7 @@ buildscript {
 apply plugin: 'net.minecraftforge.gradle'
 
 base {
-    archivesName = 'vesper-forge'
+    archivesName = 'rosty-forge'
 }
 
 minecraft {

@@ -11,7 +11,7 @@ use crate::os;
 pub enum DataDirMode {
     /// Everything under the executable's folder (`<exe>/data`).
     Portable,
-    /// OS user data directory (`%APPDATA%/Vesper`, `~/.local/share/Vesper`, …).
+    /// OS user data directory (`%APPDATA%/Rosty`, `~/.local/share/Rosty`, …).
     Standard,
     /// An explicit user-chosen directory.
     Custom(PathBuf),
@@ -55,7 +55,7 @@ impl Paths {
             runtimes_dir: data_dir.join("runtimes"),
             mods_dir: data_dir.join("mods"),
             logs_dir: data_dir.join("logs"),
-            db_path: data_dir.join("vesper.sqlite"),
+            db_path: data_dir.join("rosty.sqlite"),
             data_dir,
         }
     }
@@ -103,10 +103,10 @@ mod tests {
 
     #[test]
     fn portable_root_stays_inside_override() {
-        let root = temp_dir().join(format!("vesper-portable-{}", std::process::id()));
+        let root = temp_dir().join(format!("rosty-portable-{}", std::process::id()));
         let paths = Paths::resolve(DataDirMode::Portable, Some(root.clone())).unwrap();
         assert!(paths.data_dir.starts_with(&root));
-        assert_eq!(paths.db_path, paths.data_dir.join("vesper.sqlite"));
+        assert_eq!(paths.db_path, paths.data_dir.join("rosty.sqlite"));
         assert_eq!(
             paths.instance_dir("profile-1"),
             paths.versions_dir.join("profile-1")
@@ -115,7 +115,7 @@ mod tests {
 
     #[test]
     fn ensure_creates_dirs() {
-        let root = temp_dir().join(format!("vesper-ensure-{}", std::process::id()));
+        let root = temp_dir().join(format!("rosty-ensure-{}", std::process::id()));
         let paths = Paths::from_root(root.join("data"));
         paths.ensure().unwrap();
         assert!(paths.db_path.parent().unwrap().exists());

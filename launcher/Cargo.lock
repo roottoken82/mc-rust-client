@@ -208,6 +208,7 @@ dependencies = [
  "modpacks",
  "platform",
  "profiles",
+ "rosty_core",
  "serde",
  "serde_json",
  "storage",
@@ -217,7 +218,6 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
- "vesper_core",
  "zip",
 ]
 
@@ -941,6 +941,7 @@ dependencies = [
  "hex",
  "md5",
  "reqwest",
+ "rosty_core",
  "serde",
  "serde_json",
  "sha1",
@@ -949,7 +950,6 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
- "vesper_core",
 ]
 
 [[package]]
@@ -2265,12 +2265,12 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "reqwest",
+ "rosty_core",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tracing",
  "url",
- "vesper_core",
  "zip",
 ]
 
@@ -2313,6 +2313,7 @@ dependencies = [
  "downloads",
  "futures",
  "reqwest",
+ "rosty_core",
  "serde",
  "serde_json",
  "sha2",
@@ -2320,7 +2321,6 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
- "vesper_core",
  "zip",
 ]
 
@@ -3120,12 +3120,12 @@ name = "profiles"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "rosty_core",
  "serde",
  "serde_json",
  "storage",
  "thiserror 2.0.21",
  "uuid",
- "vesper_core",
 ]
 
 [[package]]
@@ -3394,6 +3394,17 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "rosty_core"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "uuid",
 ]
 
 [[package]]
@@ -3927,12 +3938,12 @@ name = "storage"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "rosty_core",
  "rusqlite",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "uuid",
- "vesper_core",
 ]
 
 [[package]]
@@ -4495,17 +4506,6 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
-
-[[package]]
-name = "vesper_core"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "uuid",
-]
 
 [[package]]
 name = "want"

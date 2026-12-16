@@ -26,8 +26,8 @@ rustup target add x86_64-pc-windows-gnu
 cargo build --release --target x86_64-pc-windows-gnu
 ```
 
-The binary is `target/release/vesper` (Linux) or
-`target/x86_64-pc-windows-gnu/release/vesper.exe` (Windows).
+The binary is `target/release/rosty` (Linux) or
+`target/x86_64-pc-windows-gnu/release/rosty.exe` (Windows).
 
 ## Java mods
 
@@ -43,7 +43,7 @@ same `common` code.
 ## Microsoft sign-in
 
 The launcher needs an Azure AD public-client app registration with the
-`XboxLive.signin` scope. Provide its client id via the `VESPER_MS_CLIENT_ID`
+`XboxLive.signin` scope. Provide its client id via the `ROSTY_MS_CLIENT_ID`
 environment variable (or the launcher settings). See
 `docs/development/user-guide.md` for the end-user flow.
 

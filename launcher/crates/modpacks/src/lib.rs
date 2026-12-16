@@ -14,7 +14,7 @@ use downloads::{Checksum, DownloadManager, DownloadRequest};
 use serde::Deserialize;
 use thiserror::Error;
 use url::Url;
-use vesper_core::model::{ModEntry, ModSource};
+use rosty_core::model::{ModEntry, ModSource};
 
 pub type Result<T, E = ModpacksError> = std::result::Result<T, E>;
 
@@ -564,7 +564,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let dir = std::env::temp_dir().join(format!(
-            "vesper-modpacks-{label}-{}-{nanos}-{}",
+            "rosty-modpacks-{label}-{}-{nanos}-{}",
             std::process::id(),
             NEXT_TEMP.fetch_add(1, Ordering::SeqCst)
         ));

@@ -5,8 +5,8 @@ use std::path::Path;
 
 use chrono::Utc;
 use uuid::Uuid;
-use vesper_core::model::{LoaderConfig, Profile};
-use vesper_core::sync::{SyncPayload, Writer};
+use rosty_core::model::{LoaderConfig, Profile};
+use rosty_core::sync::{SyncPayload, Writer};
 
 use crate::defaults::{default_payload, with_defaults};
 use crate::error::{ProfilesError, Result};
@@ -111,7 +111,7 @@ impl ProfileManager {
         }
         let mut merged = new;
         merged.written_by = Writer::Launcher;
-        merged.updated_at = vesper_core::sync::now_rfc3339();
+        merged.updated_at = rosty_core::sync::now_rfc3339();
         p.client_settings = merged;
         Ok(self.store.update(&p)?)
     }
@@ -128,7 +128,7 @@ impl ProfileManager {
         if incoming_ts <= stored_ts {
             return Ok(false);
         }
-        p.client_settings = with_defaults(vesper_core::sync::merge(&p.client_settings, incoming));
+        p.client_settings = with_defaults(rosty_core::sync::merge(&p.client_settings, incoming));
         p.client_settings.written_by = Writer::Mod;
         self.store.update(&p)?;
         Ok(true)
@@ -144,14 +144,14 @@ impl ProfileManager {
 }
 
 /// File-level sync between a profile's stored settings and the instance
-/// `vesper-sync.json`. Pure helpers; callers supply the instance directory.
+/// `rosty-sync.json`. Pure helpers; callers supply the instance directory.
 pub mod file_sync {
     use super::*;
 
     /// Read the instance sync file (if present).
     pub fn read(instance_dir: &Path) -> Result<Option<SyncPayload>> {
-        Ok(vesper_core::sync::load(
-            &instance_dir.join(vesper_core::sync::SYNC_FILE_NAME),
+        Ok(rosty_core::sync::load(
+            &instance_dir.join(rosty_core::sync::SYNC_FILE_NAME),
         )?)
     }
 
@@ -159,8 +159,8 @@ pub mod file_sync {
     pub fn write(instance_dir: &Path, payload: &SyncPayload) -> Result<()> {
         let mut to_write = payload.clone();
         to_write.written_by = Writer::Launcher;
-        Ok(vesper_core::sync::save(
-            &instance_dir.join(vesper_core::sync::SYNC_FILE_NAME),
+        Ok(rosty_core::sync::save(
+            &instance_dir.join(rosty_core::sync::SYNC_FILE_NAME),
             &to_write,
         )?)
     }
@@ -173,14 +173,14 @@ pub mod file_sync {
             write(instance_dir, &profile.client_settings)?;
             return Ok(Reconcile::WroteFile);
         };
-        if on_disk.schema_version != vesper_core::sync::SCHEMA_VERSION {
+        if on_disk.schema_version != rosty_core::sync::SCHEMA_VERSION {
             return Ok(Reconcile::SkippedUnsupported);
         }
         match on_disk.written_by {
             Writer::Mod => {
                 if on_disk.updated_at_instant()? > profile.client_settings.updated_at_instant()? {
                     profile.client_settings =
-                        with_defaults(vesper_core::sync::merge(&profile.client_settings, &on_disk));
+                        with_defaults(rosty_core::sync::merge(&profile.client_settings, &on_disk));
                     profile.client_settings.written_by = Writer::Mod;
                     return Ok(Reconcile::IngestedMod);
                 }

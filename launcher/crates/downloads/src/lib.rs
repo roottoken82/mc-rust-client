@@ -101,10 +101,10 @@ pub struct DownloadManager {
 }
 
 impl DownloadManager {
-    /// Build a manager with the Vesper user agent.
+    /// Build a manager with the Rosty user agent.
     pub fn new() -> Result<Self> {
         let client = Client::builder()
-            .user_agent(format!("vesper/{}", vesper_core::CLIENT_VERSION))
+            .user_agent(format!("rosty/{}", rosty_core::CLIENT_VERSION))
             .build()
             .map_err(|source| DownloadError::Request {
                 url: "<client-builder>".to_string(),
@@ -471,7 +471,7 @@ mod tests {
         fn new() -> Self {
             let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
             let path = std::env::temp_dir()
-                .join(format!("vesper-downloads-test-{}-{id}", std::process::id()));
+                .join(format!("rosty-downloads-test-{}-{id}", std::process::id()));
             std::fs::create_dir_all(&path).expect("create temp dir");
             Self { path }
         }
@@ -530,7 +530,7 @@ mod tests {
     async fn downloads_to_part_then_renames_atomically() {
         let dir = TempDir::new();
         let dest = dir.path().join("payload.bin");
-        let body = b"hello vesper downloads".to_vec();
+        let body = b"hello rosty downloads".to_vec();
         let expected_sha256 = {
             let mut hasher = Sha256::new();
             hasher.update(&body);

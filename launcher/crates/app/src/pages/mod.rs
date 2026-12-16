@@ -22,7 +22,7 @@ pub fn sidebar(ui: &mut Ui, state: &mut AppState) {
     ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
         ui.add_space(4.0);
         ui.label(
-            RichText::new(format!("v{}", vesper_core::CLIENT_VERSION))
+            RichText::new(format!("v{}", rosty_core::CLIENT_VERSION))
                 .size(11.0)
                 .color(theme.text_secondary),
         );
@@ -41,12 +41,12 @@ pub fn sidebar(ui: &mut Ui, state: &mut AppState) {
             Layout::top_down(Align::LEFT),
             |ui| {
                 egui::ScrollArea::vertical()
-                    .id_salt("vesper_sidebar_scroll")
+                    .id_salt("rosty_sidebar_scroll")
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.add_space(4.0);
                         ui.label(
-                            RichText::new("VESPER")
+                            RichText::new("ROSTY")
                                 .size(24.0)
                                 .strong()
                                 .color(theme.text),

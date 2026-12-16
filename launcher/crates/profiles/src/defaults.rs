@@ -6,8 +6,8 @@
 
 use std::collections::BTreeMap;
 
-use vesper_core::ids::{action, hud};
-use vesper_core::sync::{Anchor, FeatureState, HudElement, KeyBinding, Rgba, SyncPayload, Writer};
+use rosty_core::ids::{action, hud};
+use rosty_core::sync::{Anchor, FeatureState, HudElement, KeyBinding, Rgba, SyncPayload, Writer};
 
 /// Default keybindings (action id → binding).
 pub fn default_hotkeys() -> BTreeMap<String, KeyBinding> {
@@ -82,14 +82,14 @@ pub fn default_hud() -> BTreeMap<String, HudElement> {
 pub fn default_features() -> BTreeMap<String, FeatureState> {
     let mut m = BTreeMap::new();
     m.insert(
-        vesper_core::ids::feature::ZOOM.into(),
+        rosty_core::ids::feature::ZOOM.into(),
         FeatureState {
             enabled: true,
             settings: Default::default(),
         },
     );
     m.insert(
-        vesper_core::ids::feature::CPS.into(),
+        rosty_core::ids::feature::CPS.into(),
         FeatureState {
             enabled: true,
             settings: Default::default(),

@@ -1,6 +1,6 @@
-# Vesper Minecraft Mod
+# Rosty Minecraft Mod
 
-Java side of Vesper: an in-game mod menu, drag-and-drop HUD editor, HUD
+Java side of Rosty: an in-game mod menu, drag-and-drop HUD editor, HUD
 renderer, persistent keybindings and a settings sync file shared with the Rust
 launcher. Minecraft stays unmodified Mojang Java Edition; the mods only run as
 normal Fabric/Forge/NeoForge mods.
@@ -18,22 +18,22 @@ minecraft-mod/
 ├── settings.gradle / build.gradle / gradle.properties
 ├── gradlew, gradle/wrapper/          Gradle 8.14.2 wrapper
 ├── common/                           Pure Java 21 library, no Minecraft dependency
-│   └── src/main/java/dev/vesper/
+│   └── src/main/java/dev/rosty/
 │       ├── sync/                     SyncPayload, model types, Ids, Defaults, SyncFile
-│       ├── config/                   VesperConfig (listeners, auto-save, fromSync/toSync)
+│       ├── config/                   RostyConfig (listeners, auto-save, fromSync/toSync)
 │       ├── hud/                      HudElementModel
 │       └── keybind/                  KeyBinding domain + KeyConflictDetector
 │   └── src/test/java/                JUnit 5 tests
 ├── fabric/                           Fabric Loom adapter (primary target)
-│   └── src/main/java/dev/vesper/fabric/
-│       ├── VesperFabricClient.java   Entrypoint, keybindings, tick, graphics, persistence
+│   └── src/main/java/dev/rosty/fabric/
+│       ├── RostyFabricClient.java   Entrypoint, keybindings, tick, graphics, persistence
 │       ├── HudRenderer.java          Live HUD renderer
-│       ├── VesperModMenuScreen.java  Features, key rebinding, graphics, conflict display
+│       ├── RostyModMenuScreen.java  Features, key rebinding, graphics, conflict display
 │       ├── HudEditorScreen.java      Drag/drop, scale, anchor, colors, background
 │       ├── ClickStats.java           CPS sliding window
 │       └── mixin/MouseMixin.java     Raw mouse-button presses for CPS
 ├── mojmap-shared/                    Shared Mojang-mapped client code for Forge + NeoForge
-│   └── src/main/java/dev/vesper/mojmap/
+│   └── src/main/java/dev/rosty/mojmap/
 │       ├── MojmapClient.java         Config, key mappings, tick, graphics, HUD
 │       ├── MojmapHudRenderer.java    Live HUD renderer
 │       ├── MojmapModMenuScreen.java  Mod menu
@@ -62,9 +62,9 @@ cd minecraft-mod
 
 # Individually
 ./gradlew :common:test
-./gradlew :fabric:build        # -> fabric/build/libs/vesper-fabric-0.1.0.jar
-./gradlew :forge:build         # -> forge/build/libs/vesper-forge-0.1.0.jar
-./gradlew :neoforge:build      # -> neoforge/build/libs/vesper-neoforge-0.1.0.jar
+./gradlew :fabric:build        # -> fabric/build/libs/rosty-fabric-0.1.0.jar
+./gradlew :forge:build         # -> forge/build/libs/rosty-forge-0.1.0.jar
+./gradlew :neoforge:build      # -> neoforge/build/libs/rosty-neoforge-0.1.0.jar
 ```
 
 Bootstrap without a system Gradle (already done in this tree; `.gradle-dist`
@@ -105,9 +105,9 @@ Build notes:
   keeps that intermediate `workDirectory` on the local system temp filesystem
   (`java.io.tmpdir`). Final build outputs still land under `neoforge/build/`.
 
-## The sync contract (`vesper-sync.json`)
+## The sync contract (`rosty-sync.json`)
 
-File location: `<game/instance directory>/vesper-sync.json`.
+File location: `<game/instance directory>/rosty-sync.json`.
 
 Schema (mirrors `launcher/crates/core/src/sync.rs`):
 
@@ -126,8 +126,8 @@ Schema (mirrors `launcher/crates/core/src/sync.rs`):
   accent_end, hover, focus, selection, success, warning, error}` (all `#RRGGBB`).
   Mirrors the 8 built-in presets from `launcher/crates/core/src/theme.rs`.
 
-Well-known ids live in `dev.vesper.sync.Ids` (mirrors `launcher/crates/core/src/ids.rs`).
-Defaults live in `dev.vesper.sync.Defaults` (mirrors
+Well-known ids live in `dev.rosty.sync.Ids` (mirrors `launcher/crates/core/src/ids.rs`).
+Defaults live in `dev.rosty.sync.Defaults` (mirrors
 `launcher/crates/profiles/src/defaults.rs`).
 
 Semantics:
@@ -151,7 +151,7 @@ Default keybindings (same as launcher defaults):
 
 | Action | Default key | Behavior |
 |--------|-------------|----------|
-| Open mod menu | Right Shift | Opens the Vesper menu screen |
+| Open mod menu | Right Shift | Opens the Rosty menu screen |
 | Open HUD editor | O | Opens drag-and-drop HUD editor |
 | Toggle HUD | H | Shows/hides the HUD |
 | Zoom | C (hold) | Lowers FOV while held (feature `zoom` enabled) |
@@ -160,7 +160,7 @@ Default keybindings (same as launcher defaults):
 
 Keybindings can be rebound in the mod menu; the UI shows conflicts using the
 same key+modifier rules as the launcher. Bindings and HUD layout persist in
-`vesper-sync.json` across restarts.
+`rosty-sync.json` across restarts.
 
 ## Feature status
 
@@ -176,17 +176,17 @@ real game client here) · ⬜ stubbed with an explicit marker.
 | Atomic save / load / reject future schema / migrate older | ✅ | Unit-tested |
 | `merge` + timestamp merge/reconcile | ✅ | Unit-tested |
 | Ids + Defaults mirrors | ✅ | Unit-tested against Rust values |
-| `VesperConfig` listeners, auto-save, `fromSync`/`toSync`, disk reconcile | ✅ | Unit-tested |
+| `RostyConfig` listeners, auto-save, `fromSync`/`toSync`, disk reconcile | ✅ | Unit-tested |
 | `HudElementModel` clamping/editing | ✅ | Unit-tested |
 | Key conflict detection | ✅ | Unit-tested |
 
-### Fabric (`vesper-fabric-0.1.0.jar`)
+### Fabric (`rosty-fabric-0.1.0.jar`)
 
 | Feature | Status | Notes |
 |---------|--------|-------|
 | Fabric Loader entrypoint + `fabric.mod.json` | ✅ | Minecraft 1.21.1, client-only |
 | Keybindings (`KeyBindingHelper` + `ClientTickEvents`) | ✅ | Registered for all six actions, rebindable in menu |
-| Config load/auto-save/periodic reconcile | ✅ | Uses `vesper-sync.json` in game dir |
+| Config load/auto-save/periodic reconcile | ✅ | Uses `rosty-sync.json` in game dir |
 | Mod menu screen via right-shift keybind | ✅ | Features, key rebinding, conflict display, graphics controls, HUD editor button |
 | ModMenuApi integration | ⬜ | Not wired (avoids extra Mod Menu dependency); custom keybind screen is the entry point |
 | Drag-and-drop HUD editor | ✅ | Drag position, scroll/buttons scale, anchor cycle, text/bg color cycle, background/border toggles, add missing elements |
@@ -202,7 +202,7 @@ real game client here) · ⬜ stubbed with an explicit marker.
 | Features: zoom, fullbright, toggle sprint | ✅ | Zoom hold changes FOV; fullbright sets gamma with restore; toggle sprint persists feature |
 | In-game runtime smoke test | 🟡 | Build/compile verified only; no GPU/account launch performed here |
 
-### Forge (`vesper-forge-0.1.0.jar`) and NeoForge (`vesper-neoforge-0.1.0.jar`)
+### Forge (`rosty-forge-0.1.0.jar`) and NeoForge (`rosty-neoforge-0.1.0.jar`)
 
 Both adapters share `mojmap-shared/` and expose the same menus, HUD renderer,
 config/keybinding runtime and persistence as Fabric. They differ only in loader
@@ -211,13 +211,13 @@ wiring:
 | Feature | Forge 1.21.1 | NeoForge 21.1 |
 |---------|--------------|---------------|
 | Gradle toolchain | ForgeGradle 6.0.54, official mappings, Forge 52.1.21 | ModDevGradle 2.0.150, NeoForge 21.1.268 |
-| `@Mod` entrypoint | `VesperForge` + `VesperForgeClient` | `VesperNeoForge` |
+| `@Mod` entrypoint | `RostyForge` + `RostyForgeClient` | `RostyNeoForge` |
 | Key mapping registration | mod bus `RegisterKeyMappingsEvent` | mod bus `RegisterKeyMappingsEvent` |
 | Client tick | `TickEvent.ClientTickEvent.Post` (Forge bus) | `ClientTickEvent.Post` (game bus) |
 | HUD hook | mod bus `AddGuiOverlayLayersEvent` adds a `ForgeLayeredDraw` layer | `RenderGuiEvent.Post` (`getGuiGraphics()`) |
 | Mouse CPS tracking | `InputEvent.MouseButton.Pre` | `InputEvent.MouseButton.Pre` |
 | Mod menu + HUD editor | ✅ shared screens (compile-verified) | ✅ shared screens (compile-verified) |
-| Keybindings + HUD persistence | ✅ shared `VesperConfig` (compile-verified) | ✅ shared `VesperConfig` (compile-verified) |
+| Keybindings + HUD persistence | ✅ shared `RostyConfig` (compile-verified) | ✅ shared `RostyConfig` (compile-verified) |
 | HUD live values (FPS/coords/ping/CPS/clock/memory + speed/direction/playtime) | ✅ compile-verified | ✅ compile-verified |
 | Remaining HUD ids | ⬜ explicit "not implemented" marker | ⬜ explicit "not implemented" marker |
 | Graphics/zoom/fullbright/toggle sprint | ✅ compile-verified | ✅ compile-verified |

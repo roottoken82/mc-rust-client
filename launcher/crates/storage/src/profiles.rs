@@ -3,8 +3,8 @@
 
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
-use vesper_core::model::{Channel, LoaderConfig, LoaderKind, Profile};
-use vesper_core::sync::SyncPayload;
+use rosty_core::model::{Channel, LoaderConfig, LoaderKind, Profile};
+use rosty_core::sync::SyncPayload;
 
 use crate::db::Database;
 use crate::error::{Result, StorageError};
@@ -194,7 +194,7 @@ fn decode(row: &rusqlite::Row<'_>) -> std::result::Result<Profile, rusqlite::Err
         resource_packs: serde_json::from_str(&resource_packs).unwrap_or_default(),
         instance_dir,
         client_settings: serde_json::from_str(&client_settings)
-            .unwrap_or_else(|_| SyncPayload::new(vesper_core::sync::Writer::Launcher)),
+            .unwrap_or_else(|_| SyncPayload::new(rosty_core::sync::Writer::Launcher)),
         locked: locked != 0,
         last_played: last_played
             .map(|ms| DateTime::from_timestamp_millis(ms).unwrap_or_else(Utc::now)),
@@ -205,7 +205,7 @@ fn decode(row: &rusqlite::Row<'_>) -> std::result::Result<Profile, rusqlite::Err
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vesper_core::model::{ModEntry, ResourcePackEntry};
+    use rosty_core::model::{ModEntry, ResourcePackEntry};
 
     fn sample() -> Profile {
         let mut p = Profile::new(
@@ -224,7 +224,7 @@ mod tests {
             name: "Sodium".into(),
             version_id: Some("v1".into()),
             file_name: "sodium.jar".into(),
-            source: vesper_core::model::ModSource::Modrinth,
+            source: rosty_core::model::ModSource::Modrinth,
             enabled: true,
         }];
         p.resource_packs = vec![ResourcePackEntry {

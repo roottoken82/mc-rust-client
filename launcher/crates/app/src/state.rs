@@ -20,11 +20,11 @@ use thiserror::Error;
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 use uuid::Uuid;
-use vesper_core::model::{
+use rosty_core::model::{
     Channel, JavaSource, LoaderConfig, LoaderKind, ModEntry, ModSource, Profile,
 };
-use vesper_core::sync::Writer;
-use vesper_core::theme as core_theme;
+use rosty_core::sync::Writer;
+use rosty_core::theme as core_theme;
 
 use crate::launch;
 use crate::theme::{Theme, import_theme_json, validate_core_theme};
@@ -1424,7 +1424,7 @@ impl AppState {
         Ok(())
     }
 
-    /// Import a `vesper-theme` JSON document as a custom theme.
+    /// Import a `rosty-theme` JSON document as a custom theme.
     pub fn import_theme(&mut self, json: &str) -> Result<(), String> {
         let mut theme = import_theme_json(json)?;
         theme.preset = None;
@@ -1459,7 +1459,7 @@ impl AppState {
         let mut payload = profile.client_settings.clone();
         payload.theme = theme.clone();
         payload.written_by = Writer::Launcher;
-        payload.updated_at = vesper_core::sync::now_rfc3339();
+        payload.updated_at = rosty_core::sync::now_rfc3339();
         handle
             .profiles
             .update_client_settings(id, payload)

@@ -1,4 +1,4 @@
-# Brief: Vesper launcher GUI (crates/app)
+# Brief: Rosty launcher GUI (crates/app)
 
 You are the GUI team. Build the egui/eframe desktop launcher in
 `launcher/crates/app/`. Work ONLY in that crate (and `docs/` if needed). The
@@ -7,9 +7,9 @@ and use exactly those public APIs. Do not change backend signatures.
 
 ## Contract (read these first)
 
-- `vesper_core` — domain types (`Profile`, `LoaderKind`, `Channel`, …), the
+- `rosty_core` — domain types (`Profile`, `LoaderKind`, `Channel`, …), the
   sync contract (`SyncPayload`, `Writer`, `SCHEMA_VERSION`, ids in
-  `vesper_core::ids::{hud,feature,action,loader}`), `find_key_conflicts`.
+  `rosty_core::ids::{hud,feature,action,loader}`), `find_key_conflicts`.
 - `storage` — `Database`, `ProfileStore`, `SettingsStore`.
 - `profiles` — `ProfileManager`, `defaults`, `bundle::{import_from_file,export_to_file}`,
   `file_sync::{read,write,reconcile}`.
@@ -40,7 +40,7 @@ states, subtle borders. Support window resizing and DPI scaling (eframe native).
 
 ```
 src/main.rs   — eframe::run_native, tracing-subscriber init, tokio runtime
-src/lib.rs    — VesperApp: eframe::App, owns state, routes to pages
+src/lib.rs    — RostyApp: eframe::App, owns state, routes to pages
 src/theme.rs  — Theme struct + egui Visuals + color constants + helpers
 src/state.rs  — AppState: Paths, Database(ProfileStore+SettingsStore),
                 ProfileManager, DownloadManager, AuthManager(FileTokenStore),

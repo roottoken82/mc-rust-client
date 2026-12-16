@@ -16,5 +16,5 @@ dependencies {
 // The loader adapters consume `common` as a plain Java library jar; Gson is
 // supplied by Minecraft at runtime, so it is `compileOnly` there.
 jar {
-    archiveBaseName = 'vesper-common'
+    archiveBaseName = 'rosty-common'
 }

@@ -8,7 +8,7 @@ pluginManagement {
     }
 }
 
-rootProject.name = 'vesper-mod'
+rootProject.name = 'rosty-mod'
 
 include 'common'
 include 'fabric'

@@ -1,4 +1,4 @@
-use app::{VesperApp, state::AppState};
+use app::{RostyApp, state::AppState};
 use eframe::egui;
 use tracing_subscriber::EnvFilter;
 
@@ -22,12 +22,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     eframe::run_native(
-        "Vesper Client",
+        "Rosty Client",
         options,
         Box::new(move |cc| {
             let handle = runtime.handle().clone();
             let state = AppState::new(&handle, &cc.egui_ctx)?;
-            Ok(Box::new(VesperApp::new(state, runtime, cc)))
+            Ok(Box::new(RostyApp::new(state, runtime, cc)))
         }),
     )?;
     Ok(())

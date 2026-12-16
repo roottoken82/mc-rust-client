@@ -3,7 +3,7 @@
 
 use egui::{Align, ComboBox, Layout, RichText, ScrollArea, Ui};
 use minecraft::VersionManifest;
-use vesper_core::model::{Channel, LoaderKind};
+use rosty_core::model::{Channel, LoaderKind};
 
 use crate::pages::{empty_card, error_line, muted, page_header};
 use crate::state::{AppState, JavaKind, ProfileForm};
@@ -234,7 +234,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                     .strong()
                     .color(theme.text),
             );
-            let conflicts = vesper_core::find_key_conflicts(&profile.client_settings.hotkeys);
+            let conflicts = rosty_core::find_key_conflicts(&profile.client_settings.hotkeys);
             if conflicts.is_empty() {
                 muted(ui, &theme, "No keybinding conflicts in this profile.");
             } else {

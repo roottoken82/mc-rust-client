@@ -8,8 +8,8 @@ use egui::{
     Stroke, StrokeKind, Ui,
 };
 use platform::Paths;
-use vesper_core::model::JavaSource;
-use vesper_core::theme::{Theme as CoreTheme, builtin_themes, classic};
+use rosty_core::model::JavaSource;
+use rosty_core::theme::{Theme as CoreTheme, builtin_themes, classic};
 
 use crate::pages::{error_line, muted, page_header};
 use crate::state::{AppState, DataDirPref, LauncherPrefs};
@@ -58,7 +58,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                 ui.add(
                     egui::TextEdit::singleline(&mut state.settings_custom_dir)
                         .desired_width(420.0)
-                        .hint_text("/path/to/vesper-data"),
+                        .hint_text("/path/to/rosty-data"),
                 );
             });
         }
@@ -408,13 +408,13 @@ fn appearance_section(ui: &mut Ui, state: &mut AppState) {
         muted(
             ui,
             &theme,
-            "Format `vesper-theme`, version 1. Imported themes are added to custom themes.",
+            "Format `rosty-theme`, version 1. Imported themes are added to custom themes.",
         );
         ui.add(
             egui::TextEdit::multiline(&mut state.theme_io)
                 .desired_width(f32::INFINITY)
                 .desired_rows(4)
-                .hint_text(r#"{"format":"vesper-theme","version":1,"theme":{...}}"#),
+                .hint_text(r#"{"format":"rosty-theme","version":1,"theme":{...}}"#),
         );
         ui.add_space(4.0);
         ui.horizontal(|ui| {
@@ -436,7 +436,7 @@ fn appearance_section(ui: &mut Ui, state: &mut AppState) {
                 if json.trim().is_empty() {
                     state.notify_error(
                         "Nothing to import",
-                        "Paste a vesper-theme JSON document first.",
+                        "Paste a rosty-theme JSON document first.",
                     );
                 } else {
                     match state.import_theme(&json) {

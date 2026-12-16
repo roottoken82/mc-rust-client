@@ -47,7 +47,7 @@ pub enum AuthError {
     Json(#[from] serde_json::Error),
     #[error("account not found: {0}")]
     AccountNotFound(String),
-    #[error("Microsoft client id is not configured (set VESPER_MS_CLIENT_ID)")]
+    #[error("Microsoft client id is not configured (set ROSTY_MS_CLIENT_ID)")]
     NoClientId,
 }
 
@@ -149,7 +149,7 @@ const SALT_LEN: usize = 16;
 const KDF_PARAMS_LEN: usize = 4;
 const PBKDF2_ITERATIONS: u32 = 600_000;
 const LEGACY_PBKDF2_ITERATIONS: u32 = 100_000;
-const MACHINE_KEY_FILE: &str = ".vesper-auth.key";
+const MACHINE_KEY_FILE: &str = ".rosty-auth.key";
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 impl FileTokenStore {
@@ -662,10 +662,10 @@ fn parse_api_error(status: StatusCode, body: &str) -> AuthError {
 
 impl AuthManager {
     /// `client_id` is the Azure AD app registration (public client) the
-    /// operator owns. Pass `None` to read `VESPER_MS_CLIENT_ID`.
+    /// operator owns. Pass `None` to read `ROSTY_MS_CLIENT_ID`.
     pub fn new(client: Client, store: Arc<dyn TokenStore>, client_id: Option<String>) -> Self {
         let client_id = client_id
-            .or_else(|| std::env::var("VESPER_MS_CLIENT_ID").ok())
+            .or_else(|| std::env::var("ROSTY_MS_CLIENT_ID").ok())
             .unwrap_or_default();
         Self {
             client,
@@ -1048,7 +1048,7 @@ mod tests {
     impl TempDir {
         fn new(label: &str) -> Self {
             let path = std::env::temp_dir().join(format!(
-                "vesper-auth-{label}-{}-{}",
+                "rosty-auth-{label}-{}-{}",
                 std::process::id(),
                 TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
             ));

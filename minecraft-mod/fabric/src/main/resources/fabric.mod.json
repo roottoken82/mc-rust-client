@@ -1,18 +1,18 @@
 {
   "schemaVersion": 1,
-  "id": "vesper",
+  "id": "rosty",
   "version": "${version}",
-  "name": "Vesper Client",
-  "description": "In-game mod menu, HUD editor and persistent launcher-synced keybindings for Vesper.",
-  "authors": ["Vesper"],
+  "name": "Rosty Client",
+  "description": "In-game mod menu, HUD editor and persistent launcher-synced keybindings for Rosty.",
+  "authors": ["Rosty"],
   "license": "MIT",
   "environment": "client",
   "entrypoints": {
-    "client": ["dev.vesper.fabric.VesperFabricClient"]
+    "client": ["dev.rosty.fabric.RostyFabricClient"]
   },
   "mixins": [
     {
-      "config": "vesper.mixins.json"
+      "config": "rosty.mixins.json"
     }
   ],
   "depends": {

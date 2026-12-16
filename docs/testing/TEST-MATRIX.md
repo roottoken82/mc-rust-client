@@ -4,12 +4,12 @@ Legend: ✅ BESTANDEN · ❌ FEHLGESCHLAGEN · ⛔ BLOCKIERT · ➖ NICHT GETEST
 
 | # | Test | Linux (WSLg) | Windows | Notes |
 |---|------|--------------|---------|-------|
-| 1 | Launcher window opens | ✅ | ➖ | X11/Xwayland (`WAYLAND_DISPLAY` unset): `xdotool search --class vesper` → 6291458, title `Vesper Client`, 1180×760. Native Wayland launch (`WAYLAND_DISPLAY=wayland-0`) creates no X11 window visible to xdotool/scrot. Shot `01-home.png` |
+| 1 | Launcher window opens | ✅ | ➖ | X11/Xwayland (`WAYLAND_DISPLAY` unset): `xdotool search --class rosty` → 6291458, title `Rosty Client`, 1180×760. Native Wayland launch (`WAYLAND_DISPLAY=wayland-0`) creates no X11 window visible to xdotool/scrot. Shot `01-home.png` |
 | 2 | Sidebar navigation | ✅ | ➖ | Clicked Home, Profiles, Mods, Modpacks, Accounts, Downloads, Logs, Settings; each page renders. Home "Open Profiles" button also navigates. Shots `01-home.png` … `08-settings.png`, `13-open-profiles.png` |
 | 3 | Home: profile card + version selector | ➖ | ➖ | Empty state ("No profiles yet") renders; version selector not shown without a profile. Shot `01-home.png` |
 | 4 | Profiles: create/edit/duplicate/delete | ➖ | ➖ | Create-profile form renders with Name/Game version/Channel/Loader/Java/Memory/JVM args; not submitted. Shot `02-profiles.png` |
 | 5 | Profiles: import/export | ➖ | ➖ | Section visible below fold; not exercised. |
-| 6 | Accounts: device-code display | ⛔ | ➖ | Clicked "Sign in with Microsoft": shows `Microsoft client id is not configured (set VESPER_MS_CLIENT_ID)`; no device code issued because `VESPER_MS_CLIENT_ID` is unset. Shot `05-accounts.png`, `09-accounts-signin.png` |
+| 6 | Accounts: device-code display | ⛔ | ➖ | Clicked "Sign in with Microsoft": shows `Microsoft client id is not configured (set ROSTY_MS_CLIENT_ID)`; no device code issued because `ROSTY_MS_CLIENT_ID` is unset. Shot `05-accounts.png`, `09-accounts-signin.png` |
 | 7 | Settings: theme/data-dir/java | ➖ | ➖ | Page renders: Data directory radio, Resolved paths, memory/Java/JVM prefs, Java options, Theme colors; scrolling works. Controls not exercised. Shots `08-settings.png`, `12-settings-scrolled.png` |
 | 8 | Mods: Modrinth search | ➖ | ➖ | Page renders search field + Search button; not submitted. Shot `03-mods.png` |
 | 9 | Modpacks: import .mrpack | ➖ | ➖ | Page renders local library, Inspect, Install into profile; not exercised. Shot `04-modpacks.png` |
@@ -32,8 +32,8 @@ Legend: ✅ BESTANDEN · ❌ FEHLGESCHLAGEN · ⛔ BLOCKIERT · ➖ NICHT GETEST
 
 | Date | Build | Commit | OS | Passed | Failed | Blocked | Notes |
 |------|-------|--------|----|--------|--------|---------|-------|
-| 2026-12-16 | debug `launcher/target/debug/vesper` | `c77b51b` | Fedora 44 WSL (WSLg) | 3 | 0 | 4 | Steps 1-6 + scroll/Open Profiles; X11/Xwayland backend forced; 1 open layout bug (#1) |
-| 2026-12-17 | release `launcher/target/release/vesper` | `821fc2e` | Fedora 44 WSL (WSLg) | 3 | 0 | 4 | Regression re-test after security fixes (X11/Xwayland forced): Home/Profiles/Settings render and navigate. Bug #1 confirmed fixed at 900×600 — footer (Data path, v0.1.0) visible, sidebar scrolls to Active profile/Account. No regression. Shots `release-821fc2e-*.png` |
+| 2026-12-16 | debug `launcher/target/debug/rosty` | `c77b51b` | Fedora 44 WSL (WSLg) | 3 | 0 | 4 | Steps 1-6 + scroll/Open Profiles; X11/Xwayland backend forced; 1 open layout bug (#1) |
+| 2026-12-17 | release `launcher/target/release/rosty` | `821fc2e` | Fedora 44 WSL (WSLg) | 3 | 0 | 4 | Regression re-test after security fixes (X11/Xwayland forced): Home/Profiles/Settings render and navigate. Bug #1 confirmed fixed at 900×600 — footer (Data path, v0.1.0) visible, sidebar scrolls to Active profile/Account. No regression. Shots `release-821fc2e-*.png` |
 
 ## Bugs
 

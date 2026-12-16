@@ -5,11 +5,11 @@ use std::path::Path;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
-use vesper_core::model::Profile;
+use rosty_core::model::Profile;
 
 use crate::error::{ProfilesError, Result};
 
-pub const FORMAT: &str = "vesper-profile";
+pub const FORMAT: &str = "rosty-profile";
 pub const VERSION: u32 = 1;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -76,7 +76,7 @@ pub fn import_from_file(path: &Path) -> Result<Profile> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vesper_core::model::{LoaderConfig, LoaderKind};
+    use rosty_core::model::{LoaderConfig, LoaderKind};
 
     #[test]
     fn export_import_roundtrip_reassigns_identity() {

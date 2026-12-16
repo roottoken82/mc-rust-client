@@ -47,18 +47,18 @@ fn home_dir() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
 }
 
-/// The OS-standard data directory for the app (`<dir>/Vesper`), if determinable.
+/// The OS-standard data directory for the app (`<dir>/Rosty`), if determinable.
 pub fn standard_data_dir() -> Option<PathBuf> {
     match current_os() {
-        Os::Windows => std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join("Vesper")),
+        Os::Windows => std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join("Rosty")),
         Os::Macos => {
-            home_dir().map(|h| h.join("Library").join("Application Support").join("Vesper"))
+            home_dir().map(|h| h.join("Library").join("Application Support").join("Rosty"))
         }
         _ => std::env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)
             .filter(|p| !p.as_os_str().is_empty())
-            .map(|p| p.join("Vesper"))
-            .or_else(|| home_dir().map(|h| h.join(".local").join("share").join("Vesper"))),
+            .map(|p| p.join("Rosty"))
+            .or_else(|| home_dir().map(|h| h.join(".local").join("share").join("Rosty"))),
     }
 }
 

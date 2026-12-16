@@ -2,7 +2,7 @@
 //! recent launcher status.
 
 use egui::{Align, ComboBox, Layout, RichText, ScrollArea, Ui};
-use vesper_core::model::{JavaSource, LoaderKind, Profile};
+use rosty_core::model::{JavaSource, LoaderKind, Profile};
 
 use crate::pages::{empty_card, muted, page_header};
 use crate::state::{AppCommand, AppState, BannerKind, Page};
@@ -141,7 +141,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                             ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
                                 for version in manifest.versions.iter().filter(|v| {
                                     state.home_show_snapshots
-                                        || v.channel() == vesper_core::model::Channel::Release
+                                        || v.channel() == rosty_core::model::Channel::Release
                                 }) {
                                     let selected = state.home_form.game_version == version.id;
                                     if ui

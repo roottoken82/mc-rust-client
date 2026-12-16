@@ -5,11 +5,11 @@ edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "vesper"
+name = "rosty"
 path = "src/main.rs"
 
 [dependencies]
-vesper_core = { workspace = true }
+rosty_core = { workspace = true }
 storage = { workspace = true }
 profiles = { workspace = true }
 platform = { workspace = true }

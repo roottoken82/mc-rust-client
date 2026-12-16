@@ -3,7 +3,7 @@ plugins {
 }
 
 base {
-    archivesName = 'vesper-fabric'
+    archivesName = 'rosty-fabric'
 }
 
 dependencies {
@@ -18,7 +18,7 @@ dependencies {
 
 loom {
     mixin {
-        defaultRefmapName = 'vesper.refmap.json'
+        defaultRefmapName = 'rosty.refmap.json'
     }
 }
 

@@ -15,7 +15,7 @@ use reqwest::Client;
 use serde::Deserialize;
 use thiserror::Error;
 use url::Url;
-use vesper_core::model::Channel;
+use rosty_core::model::Channel;
 
 pub type Result<T, E = MinecraftError> = std::result::Result<T, E>;
 
@@ -822,7 +822,7 @@ mod tests {
         fn new() -> Self {
             let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
             let path = std::env::temp_dir()
-                .join(format!("vesper-minecraft-test-{}-{id}", std::process::id()));
+                .join(format!("rosty-minecraft-test-{}-{id}", std::process::id()));
             std::fs::create_dir_all(&path).expect("create temp dir");
             Self { path }
         }
@@ -904,7 +904,7 @@ mod tests {
             libraries_dir: root.join("libraries"),
             natives_dir: root.join("natives"),
             memory_mb: 2048,
-            extra_jvm_args: vec!["-Dvesper.extra=1".into()],
+            extra_jvm_args: vec!["-Drosty.extra=1".into()],
         }
     }
 
@@ -1133,7 +1133,7 @@ mod tests {
             .collect();
         assert_eq!(command.get_program().to_string_lossy(), "/usr/bin/java");
         assert_eq!(args.first().map(String::as_str), Some("-Xmx2048M"));
-        assert!(args.contains(&"-Dvesper.extra=1".to_string()));
+        assert!(args.contains(&"-Drosty.extra=1".to_string()));
         assert_eq!(args.iter().filter(|arg| arg.as_str() == "-cp").count(), 1);
         let cp_index = args.iter().position(|arg| arg == "-cp").expect("-cp");
         let classpath = &args[cp_index + 1];

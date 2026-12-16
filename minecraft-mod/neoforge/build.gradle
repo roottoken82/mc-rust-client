@@ -3,7 +3,7 @@ plugins {
 }
 
 base {
-    archivesName = 'vesper-neoforge'
+    archivesName = 'rosty-neoforge'
 }
 
 neoForge {
@@ -16,7 +16,7 @@ neoForge {
     }
 
     mods {
-        vesper {
+        rosty {
             sourceSet sourceSets.main
         }
     }
@@ -38,7 +38,7 @@ dependencies {
 // bundled streaming decoder, so keep the intermediate work directory on the
 // local filesystem (system temp) instead of inside build/tmp.
 tasks.matching { it.name == 'createMinecraftArtifacts' }.configureEach {
-    workDirectory.set(file("${System.getProperty('java.io.tmpdir')}/vesper-neoforge-nfrt"))
+    workDirectory.set(file("${System.getProperty('java.io.tmpdir')}/rosty-neoforge-nfrt"))
 }
 
 jar {

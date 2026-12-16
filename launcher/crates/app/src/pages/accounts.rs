@@ -190,7 +190,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
             muted(
                 ui,
                 &theme,
-                "Starting sign-in requests a Microsoft device code. Set VESPER_MS_CLIENT_ID to the Azure application id registered by the operator.",
+                "Starting sign-in requests a Microsoft device code. Set ROSTY_MS_CLIENT_ID to the Azure application id registered by the operator.",
             );
             ui.add_space(6.0);
             if theme.button(ui, "Sign in with Microsoft", true, true).clicked() {

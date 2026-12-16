@@ -1,4 +1,4 @@
-//! Vesper launcher GUI: egui/eframe application, design system, pages and
+//! Rosty launcher GUI: egui/eframe application, design system, pages and
 //! async launch flow wiring.
 
 pub mod launch;
@@ -11,13 +11,13 @@ use std::time::Duration;
 use state::AppState;
 
 /// eframe application shell owning the UI state and tokio runtime.
-pub struct VesperApp {
+pub struct RostyApp {
     state: AppState,
     _runtime: tokio::runtime::Runtime,
     applied_theme: theme::Theme,
 }
 
-impl VesperApp {
+impl RostyApp {
     pub fn new(
         state: AppState,
         runtime: tokio::runtime::Runtime,
@@ -33,7 +33,7 @@ impl VesperApp {
     }
 }
 
-impl eframe::App for VesperApp {
+impl eframe::App for RostyApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.state.poll_shared();
         self.state.refresh_ui_theme();
@@ -46,7 +46,7 @@ impl eframe::App for VesperApp {
         }
 
         let theme = self.state.theme;
-        egui::Panel::left("vesper_sidebar")
+        egui::Panel::left("rosty_sidebar")
             .resizable(false)
             .exact_size(220.0)
             .show_separator_line(false)

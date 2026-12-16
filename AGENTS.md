@@ -1,10 +1,10 @@
-# AGENTS.md — Vesper Client
+# AGENTS.md — Rosty Client
 
 Rules and responsibilities for every agent/session working in this repository.
 
 ## Project
 
-Vesper is a fully independent Minecraft Java Edition client: a Rust launcher plus
+Rosty is a fully independent Minecraft Java Edition client: a Rust launcher plus
 Java mods (Forge/NeoForge/Fabric) that integrate an in-game mod menu, HUD, and
 persistent keybindings. The game itself remains the original Mojang Minecraft.
 

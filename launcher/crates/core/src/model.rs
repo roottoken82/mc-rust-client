@@ -60,7 +60,7 @@ impl LoaderKind {
         LoaderKind::Quilt,
     ];
 
-    /// Whether in-game Vesper features require this loader (Vanilla does not).
+    /// Whether in-game Rosty features require this loader (Vanilla does not).
     pub fn supports_in_game_features(self) -> bool {
         self != LoaderKind::Vanilla
     }
