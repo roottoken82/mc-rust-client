@@ -38,4 +38,4 @@ Legend: ✅ BESTANDEN · ❌ FEHLGESCHLAGEN · ⛔ BLOCKIERT · ➖ NICHT GETEST
 
 | # | Repro steps | Sanitized shot | Status |
 |---|-------------|----------------|--------|
-| 1 | Launch at 1180×760, `xdotool windowsize <win> 900 600` → sidebar bottom footer (Account label, Data path, version) clipped at 600 px height; sidebar has no scroll. Product bug, minor layout. | `10-resize-900x600.png`, `14-sidebar-scroll-900x600.png` | OPEN |
+| 1 | Launch at 1180×760, `xdotool windowsize <win> 900 600` → sidebar bottom footer (Account label, Data path, version) clipped at 600 px height; sidebar has no scroll. Product bug, minor layout. | `10-resize-900x600.png`, `14-sidebar-scroll-900x600.png` | FIXED `fe9328c` — footer pinned to bottom, content in ScrollArea |

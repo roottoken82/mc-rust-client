@@ -11,8 +11,11 @@ Live task/agent/branch tracking. Updated by the tech lead (main session).
 | auth impl | rust-auth | deepseek-flash | feat/rust-auth | ✅ merged → main | 91cd210 |
 | modpacks impl | rust-modpacks | deepseek-flash | feat/rust-modpacks | ✅ merged → main | 9d29c94 |
 | backend integration + dep prune | main | operator model | main | ✅ merged | fe2aa42 |
-| app GUI | rust-app | deepseek-flash | feat/rust-app | 🔄 running | — |
-| GUI QA (computer control) | gui-qa | deepseek-flash | — | ⏳ queued | — |
+| app GUI | rust-app | deepseek-flash | feat/rust-app | ✅ merged → main | 00e54a5 |
+| Java mod (done) | mod-java | deepseek-flash | main | ✅ merged → main | 01449d3 |
+| GUI QA (computer control) | gui-qa | deepseek-flash | main | ✅ 8 pages render | 47527fe |
+| sidebar footer fix | fix-sidebar | deepseek-flash | fix/sidebar-footer-scroll | 🔄 running | — |
+| security/correctness review | code-review | deepseek-flash | main (read-only) | 🔄 running | — |
 
 ## Model verification
 
