@@ -40,7 +40,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                 ui.label(
                     RichText::new("Requesting a device code from Microsoft…")
                         .size(13.0)
-                        .color(theme.secondary),
+                        .color(theme.text_secondary),
                 );
             });
         } else if let Some(flow) = state.auth_flow.clone() {
@@ -49,7 +49,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                     ui.label(
                         RichText::new("Enter this code at the verification page:")
                             .size(13.0)
-                            .color(theme.secondary),
+                            .color(theme.text_secondary),
                     );
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
@@ -58,7 +58,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                                 .size(30.0)
                                 .strong()
                                 .monospace()
-                                .color(theme.accent),
+                                .color(theme.accent_end),
                         );
                         if theme.button(ui, "Copy code", false, true).clicked() {
                             ui.ctx().copy_text(flow.device.user_code.clone());
@@ -66,7 +66,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                     });
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Verification URL").color(theme.secondary));
+                        ui.label(RichText::new("Verification URL").color(theme.text_secondary));
                         ui.label(
                             RichText::new(&flow.device.verification_uri)
                                 .strong()
@@ -110,7 +110,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                         )
                         .size(15.0)
                         .strong()
-                        .color(theme.accent),
+                        .color(theme.accent_end),
                     );
                     ui.add_space(6.0);
                     if theme.button(ui, "Done", true, true).clicked() {
@@ -246,11 +246,11 @@ fn account_row(
 ) {
     let is_active = active == Some(account.uuid.as_str());
     egui::Frame::new()
-        .fill(theme.surface)
+        .fill(theme.card_bg)
         .stroke(egui::Stroke::new(
             1.0,
             if is_active {
-                theme.primary
+                theme.accent_start
             } else {
                 theme.border()
             },
@@ -258,6 +258,14 @@ fn account_row(
         .corner_radius(egui::CornerRadius::same(8))
         .inner_margin(egui::Margin::same(10))
         .show(ui, |ui| {
+            if is_active {
+                let (rect, _) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), 3.0),
+                    egui::Sense::hover(),
+                );
+                theme.gradient_rect(ui.painter(), rect, 1.5);
+                ui.add_space(4.0);
+            }
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.horizontal(|ui| {
@@ -268,10 +276,10 @@ fn account_row(
                                 .color(theme.text),
                         );
                         if is_active {
-                            theme.badge(ui, "Active", theme.accent);
+                            theme.badge(ui, "Active", theme.success);
                         }
                         if account.is_expired() {
-                            theme.badge(ui, "Token expired", theme.primary);
+                            theme.badge(ui, "Token expired", theme.warning);
                         }
                     });
                     muted(

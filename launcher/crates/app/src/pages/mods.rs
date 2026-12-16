@@ -25,10 +25,10 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                             .strong()
                             .color(theme.text),
                     );
-                    theme.badge(ui, &profile.game_version, theme.accent);
-                    theme.badge(ui, &profile.loader_label(), theme.accent);
+                    theme.badge(ui, &profile.game_version, theme.accent_end);
+                    theme.badge(ui, &profile.loader_label(), theme.accent_end);
                     if profile.locked {
-                        theme.badge(ui, "Locked", theme.primary);
+                        theme.badge(ui, "Locked", theme.accent_start);
                     }
                 });
                 if !profile.loader.kind.supports_in_game_features() {
@@ -78,7 +78,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
         }
         if let Some(message) = &state.mod_message {
             ui.add_space(6.0);
-            ui.label(RichText::new(message).size(13.0).color(theme.accent));
+            ui.label(RichText::new(message).size(13.0).color(theme.accent_end));
         }
     });
 
@@ -106,7 +106,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                             p.loader.kind.supports_in_game_features() && !p.locked
                         });
                         egui::Frame::new()
-                            .fill(theme.surface)
+                            .fill(theme.card_bg)
                             .stroke(egui::Stroke::new(1.0, theme.border()))
                             .corner_radius(egui::CornerRadius::same(8))
                             .inner_margin(egui::Margin::same(10))
@@ -122,13 +122,13 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                                             );
                                             muted(ui, &theme, &format!("/ {}", result.slug));
                                             if !result.project_type.is_empty() {
-                                                theme.badge(ui, &result.project_type, theme.accent);
+                                                theme.badge(ui, &result.project_type, theme.accent_end);
                                             }
                                             if !result.categories.is_empty() {
                                                 theme.badge(
                                                     ui,
                                                     &result.categories.join(", "),
-                                                    theme.primary,
+                                                    theme.accent_start,
                                                 );
                                             }
                                         });
@@ -136,7 +136,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                                             ui.label(
                                                 RichText::new(&result.description)
                                                     .size(13.0)
-                                                    .color(theme.secondary),
+                                                    .color(theme.text_secondary),
                                             );
                                         }
                                         muted(

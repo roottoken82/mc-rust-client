@@ -45,7 +45,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
         } else {
             for item in &library {
                 egui::Frame::new()
-                    .fill(theme.surface)
+                    .fill(theme.card_bg)
                     .stroke(egui::Stroke::new(1.0, theme.border()))
                     .corner_radius(egui::CornerRadius::same(8))
                     .inner_margin(egui::Margin::same(10))
@@ -97,7 +97,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
         theme.section_heading(ui, "Import & install .mrpack");
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Archive path").color(theme.secondary));
+            ui.label(RichText::new("Archive path").color(theme.text_secondary));
             ui.add(
                 egui::TextEdit::singleline(&mut state.modpack_path)
                     .desired_width(400.0)
@@ -169,7 +169,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
         }
         if let Some(message) = &state.modpack_message {
             ui.add_space(4.0);
-            ui.label(RichText::new(message).size(13.0).color(theme.accent));
+            ui.label(RichText::new(message).size(13.0).color(theme.accent_end));
         }
     });
 
@@ -180,13 +180,13 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
         theme.card().show(ui, |ui| {
             ui.horizontal(|ui| {
                 theme.section_heading(ui, &format!("{} v{}", info.name, info.version_id));
-                theme.badge(ui, &info.game_version, theme.accent);
-                theme.badge(ui, &info.loader, theme.accent);
+                theme.badge(ui, &info.game_version, theme.accent_end);
+                theme.badge(ui, &info.loader, theme.accent_end);
             });
             if let Some(summary) = &info.summary
                 && !summary.trim().is_empty()
             {
-                ui.label(RichText::new(summary).size(13.0).color(theme.secondary));
+                ui.label(RichText::new(summary).size(13.0).color(theme.text_secondary));
             }
             theme.field_row(ui, "Archive", &info.archive.display().to_string());
             theme.field_row(ui, "Declared files", &info.file_count.to_string());
