@@ -17,75 +17,89 @@ use crate::theme::{Theme, mix};
 /// Render the left navigation sidebar.
 pub fn sidebar(ui: &mut Ui, state: &mut AppState) {
     let theme = state.theme;
-    ui.vertical(|ui| {
+    // Anchor the footer to the bottom first, then give the remaining height above
+    // it to a scroll area so navigation and profile info never get clipped.
+    ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
         ui.add_space(4.0);
         ui.label(
-            RichText::new("VESPER")
-                .size(24.0)
-                .strong()
-                .color(theme.text),
-        );
-        ui.label(
-            RichText::new("Minecraft Launcher")
+            RichText::new(format!("v{}", vesper_core::CLIENT_VERSION))
                 .size(11.0)
                 .color(theme.secondary),
         );
-        ui.add_space(20.0);
-
-        for (page, label) in Page::ALL {
-            let active = state.active_page == *page;
-            if theme.nav_item(ui, label, active).clicked() {
-                state.active_page = *page;
-            }
-            ui.add_space(2.0);
-        }
-
-        ui.add_space(16.0);
+        ui.label(
+            RichText::new(format!("Data: {}", state.paths.data_dir.display()))
+                .size(10.0)
+                .color(theme.secondary)
+                .italics(),
+        );
+        ui.add_space(8.0);
         theme.divider(ui);
-        ui.add_space(12.0);
+        ui.add_space(8.0);
 
-        let profile_name = state
-            .selected_profile()
-            .map(|p| p.name.clone())
-            .unwrap_or_else(|| "No profile selected".to_string());
-        ui.label(
-            RichText::new("Active profile")
-                .size(11.0)
-                .color(theme.secondary),
+        ui.allocate_ui_with_layout(
+            ui.available_size(),
+            Layout::top_down(Align::LEFT),
+            |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("vesper_sidebar_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new("VESPER")
+                                .size(24.0)
+                                .strong()
+                                .color(theme.text),
+                        );
+                        ui.label(
+                            RichText::new("Minecraft Launcher")
+                                .size(11.0)
+                                .color(theme.secondary),
+                        );
+                        ui.add_space(20.0);
+
+                        for (page, label) in Page::ALL {
+                            let active = state.active_page == *page;
+                            if theme.nav_item(ui, label, active).clicked() {
+                                state.active_page = *page;
+                            }
+                            ui.add_space(2.0);
+                        }
+
+                        ui.add_space(16.0);
+                        theme.divider(ui);
+                        ui.add_space(12.0);
+
+                        let profile_name = state
+                            .selected_profile()
+                            .map(|p| p.name.clone())
+                            .unwrap_or_else(|| "No profile selected".to_string());
+                        ui.label(
+                            RichText::new("Active profile")
+                                .size(11.0)
+                                .color(theme.secondary),
+                        );
+                        ui.label(
+                            RichText::new(profile_name)
+                                .size(13.0)
+                                .strong()
+                                .color(theme.text),
+                        );
+
+                        let account = state
+                            .accounts
+                            .iter()
+                            .find(|a| Some(&a.uuid) == state.active_uuid.as_ref())
+                            .map(|a| a.username.clone())
+                            .unwrap_or_else(|| "Not signed in".to_string());
+                        ui.add_space(6.0);
+                        ui.label(RichText::new("Account").size(11.0).color(theme.secondary));
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(account).size(13.0).color(theme.text));
+                        });
+                    });
+            },
         );
-        ui.label(
-            RichText::new(profile_name)
-                .size(13.0)
-                .strong()
-                .color(theme.text),
-        );
-
-        let account = state
-            .accounts
-            .iter()
-            .find(|a| Some(&a.uuid) == state.active_uuid.as_ref())
-            .map(|a| a.username.clone())
-            .unwrap_or_else(|| "Not signed in".to_string());
-        ui.add_space(6.0);
-        ui.label(RichText::new("Account").size(11.0).color(theme.secondary));
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(account).size(13.0).color(theme.text));
-        });
-
-        ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new(format!("v{}", vesper_core::CLIENT_VERSION))
-                    .size(11.0)
-                    .color(theme.secondary),
-            );
-            ui.label(
-                RichText::new(format!("Data: {}", state.paths.data_dir.display()))
-                    .size(10.0)
-                    .color(theme.secondary)
-                    .italics(),
-            );
-        });
     });
 }
 
