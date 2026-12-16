@@ -15,3 +15,4 @@ tracing = { workspace = true }
 reqwest = { workspace = true }
 tokio = { workspace = true }
 url = { workspace = true }
+ring = { version = "0.17", features = ["std"] }
