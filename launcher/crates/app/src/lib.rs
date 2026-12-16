@@ -14,6 +14,7 @@ use state::AppState;
 pub struct VesperApp {
     state: AppState,
     _runtime: tokio::runtime::Runtime,
+    applied_theme: theme::Theme,
 }
 
 impl VesperApp {
@@ -22,10 +23,12 @@ impl VesperApp {
         runtime: tokio::runtime::Runtime,
         cc: &eframe::CreationContext<'_>,
     ) -> Self {
-        state.theme.apply(&cc.egui_ctx);
+        let applied_theme = state.theme;
+        applied_theme.apply(&cc.egui_ctx);
         Self {
             state,
             _runtime: runtime,
+            applied_theme,
         }
     }
 }
@@ -33,6 +36,11 @@ impl VesperApp {
 impl eframe::App for VesperApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.state.poll_shared();
+        self.state.refresh_ui_theme();
+        if self.applied_theme != self.state.theme {
+            self.state.theme.apply(ui.ctx());
+            self.applied_theme = self.state.theme;
+        }
         if self.state.has_active_work() {
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }

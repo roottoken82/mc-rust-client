@@ -24,12 +24,12 @@ pub fn sidebar(ui: &mut Ui, state: &mut AppState) {
         ui.label(
             RichText::new(format!("v{}", vesper_core::CLIENT_VERSION))
                 .size(11.0)
-                .color(theme.secondary),
+                .color(theme.text_secondary),
         );
         ui.label(
             RichText::new(format!("Data: {}", state.paths.data_dir.display()))
                 .size(10.0)
-                .color(theme.secondary)
+                .color(theme.text_secondary)
                 .italics(),
         );
         ui.add_space(8.0);
@@ -51,10 +51,11 @@ pub fn sidebar(ui: &mut Ui, state: &mut AppState) {
                                 .strong()
                                 .color(theme.text),
                         );
+                        theme.logo_accent(ui, 56.0);
                         ui.label(
                             RichText::new("Minecraft Launcher")
                                 .size(11.0)
-                                .color(theme.secondary),
+                                .color(theme.text_secondary),
                         );
                         ui.add_space(20.0);
 
@@ -77,7 +78,7 @@ pub fn sidebar(ui: &mut Ui, state: &mut AppState) {
                         ui.label(
                             RichText::new("Active profile")
                                 .size(11.0)
-                                .color(theme.secondary),
+                                .color(theme.text_secondary),
                         );
                         ui.label(
                             RichText::new(profile_name)
@@ -93,7 +94,7 @@ pub fn sidebar(ui: &mut Ui, state: &mut AppState) {
                             .map(|a| a.username.clone())
                             .unwrap_or_else(|| "Not signed in".to_string());
                         ui.add_space(6.0);
-                        ui.label(RichText::new("Account").size(11.0).color(theme.secondary));
+                        ui.label(RichText::new("Account").size(11.0).color(theme.text_secondary));
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(account).size(13.0).color(theme.text));
                         });
@@ -130,16 +131,16 @@ fn status_banner(ui: &mut Ui, state: &mut AppState) {
     };
     let theme: Theme = state.theme;
     let accent = match banner.kind {
-        BannerKind::Info => theme.secondary,
-        BannerKind::Success => theme.accent,
-        BannerKind::Downloading => theme.primary,
-        BannerKind::Running => theme.accent,
-        BannerKind::Failed => theme.primary,
+        BannerKind::Info => theme.text_secondary,
+        BannerKind::Success => theme.success,
+        BannerKind::Downloading => theme.accent_start,
+        BannerKind::Running => theme.accent_end,
+        BannerKind::Failed => theme.error,
     };
     let mut dismiss = false;
     Frame::new()
         .fill(theme.soft(accent, 0.12))
-        .stroke(Stroke::new(1.0, mix(theme.surface, accent, 0.55)))
+        .stroke(Stroke::new(1.0, mix(theme.card_bg, accent, 0.55)))
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::same(12))
         .show(ui, |ui| {
@@ -154,7 +155,7 @@ fn status_banner(ui: &mut Ui, state: &mut AppState) {
                     if let Some(detail) = &banner.detail
                         && !detail.is_empty()
                     {
-                        ui.label(RichText::new(detail).size(12.0).color(theme.secondary));
+                        ui.label(RichText::new(detail).size(12.0).color(theme.text_secondary));
                     }
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -174,25 +175,25 @@ fn status_banner(ui: &mut Ui, state: &mut AppState) {
 pub fn page_header(ui: &mut Ui, theme: &Theme, title: &str, subtitle: Option<&str>) {
     ui.label(RichText::new(title).size(26.0).strong().color(theme.text));
     if let Some(subtitle) = subtitle {
-        ui.label(RichText::new(subtitle).size(13.0).color(theme.secondary));
+        ui.label(RichText::new(subtitle).size(13.0).color(theme.text_secondary));
     }
     ui.add_space(12.0);
 }
 
 /// Muted informational line.
 pub fn muted(ui: &mut Ui, theme: &Theme, text: &str) {
-    ui.label(RichText::new(text).size(12.0).color(theme.secondary));
+    ui.label(RichText::new(text).size(12.0).color(theme.text_secondary));
 }
 
 /// Central empty-state card.
 pub fn empty_card(ui: &mut Ui, theme: &Theme, title: &str, detail: &str) {
     theme.card().show(ui, |ui| {
         ui.label(RichText::new(title).size(16.0).strong().color(theme.text));
-        ui.label(RichText::new(detail).size(13.0).color(theme.secondary));
+        ui.label(RichText::new(detail).size(13.0).color(theme.text_secondary));
     });
 }
 
 /// Standard error line.
 pub fn error_line(ui: &mut Ui, theme: &Theme, text: &str) {
-    ui.label(RichText::new(text).size(13.0).color(theme.accent));
+    ui.label(RichText::new(text).size(13.0).color(theme.error));
 }

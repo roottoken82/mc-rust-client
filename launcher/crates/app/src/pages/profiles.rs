@@ -32,14 +32,14 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                 let selected = state.selected_profile == Some(profile.id);
                 let row = egui::Frame::new()
                     .fill(if selected {
-                        theme.soft(theme.primary, 0.14)
+                        theme.soft(theme.accent_start, 0.14)
                     } else {
-                        theme.surface
+                        theme.card_bg
                     })
                     .stroke(egui::Stroke::new(
                         1.0,
                         if selected {
-                            theme.primary
+                            theme.accent_start
                         } else {
                             theme.border()
                         },
@@ -47,6 +47,14 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                     .corner_radius(egui::CornerRadius::same(8))
                     .inner_margin(egui::Margin::symmetric(12, 10));
                 row.show(ui, |ui| {
+                    if selected {
+                        let (rect, _) = ui.allocate_exact_size(
+                            egui::vec2(ui.available_width(), 3.0),
+                            egui::Sense::hover(),
+                        );
+                        theme.gradient_rect(ui.painter(), rect, 1.5);
+                        ui.add_space(4.0);
+                    }
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
                             ui.label(
@@ -68,7 +76,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                                     played
                                 ))
                                 .size(12.0)
-                                .color(theme.secondary),
+                                .color(theme.text_secondary),
                             );
                         });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -84,7 +92,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                                 state.select_profile(Some(profile.id));
                             }
                             if profile.locked {
-                                theme.badge(ui, "Locked", theme.primary);
+                                theme.badge(ui, "Locked", theme.warning);
                             }
                         });
                     });
@@ -104,14 +112,14 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
             ui.horizontal(|ui| {
                 theme.section_heading(ui, "Edit selected profile");
                 if locked {
-                    theme.badge(ui, "Locked", theme.primary);
+                    theme.badge(ui, "Locked", theme.accent_start);
                 }
             });
             if locked {
                 ui.label(
                     RichText::new("Locked profiles reject edits and deletion until unlocked.")
                         .size(12.0)
-                        .color(theme.accent),
+                        .color(theme.accent_end),
                 );
             }
             ui.add_space(6.0);
@@ -201,7 +209,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
 
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Duplicate as").color(theme.secondary));
+                ui.label(RichText::new("Duplicate as").color(theme.text_secondary));
                 ui.add(
                     egui::TextEdit::singleline(&mut state.duplicate_name)
                         .desired_width(220.0)
@@ -284,7 +292,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
         theme.section_heading(ui, "Import & export");
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Import bundle path").color(theme.secondary));
+            ui.label(RichText::new("Import bundle path").color(theme.text_secondary));
             ui.add(
                 egui::TextEdit::singleline(&mut state.import_path)
                     .desired_width(360.0)
@@ -304,7 +312,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
         ui.add_space(6.0);
         let export_id = state.selected_profile;
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Export bundle path").color(theme.secondary));
+            ui.label(RichText::new("Export bundle path").color(theme.text_secondary));
             ui.add(
                 egui::TextEdit::singleline(&mut state.export_path)
                     .desired_width(360.0)
@@ -339,7 +347,7 @@ fn profile_fields(
 ) {
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
-            ui.label(RichText::new("Name").size(12.0).color(theme.secondary));
+            ui.label(RichText::new("Name").size(12.0).color(theme.text_secondary));
             ui.add(
                 egui::TextEdit::singleline(&mut form.name)
                     .desired_width(220.0)
@@ -350,7 +358,7 @@ fn profile_fields(
             ui.label(
                 RichText::new("Game version")
                     .size(12.0)
-                    .color(theme.secondary),
+                    .color(theme.text_secondary),
             );
             if let Some(manifest) = manifest {
                 let current = form.game_version.clone();
@@ -390,7 +398,7 @@ fn profile_fields(
             }
         });
         ui.vertical(|ui| {
-            ui.label(RichText::new("Channel").size(12.0).color(theme.secondary));
+            ui.label(RichText::new("Channel").size(12.0).color(theme.text_secondary));
             ComboBox::from_id_salt(format!("{id_prefix}_channel"))
                 .selected_text(match form.channel {
                     Channel::Release => "Release",
@@ -406,7 +414,7 @@ fn profile_fields(
 
     ui.add_space(6.0);
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Loader").color(theme.secondary));
+        ui.label(RichText::new("Loader").color(theme.text_secondary));
         ComboBox::from_id_salt(format!("{id_prefix}_loader"))
             .selected_text(format!("{:?}", form.loader_kind))
             .width(160.0)
@@ -416,7 +424,7 @@ fn profile_fields(
                 }
             });
         if form.loader_kind != LoaderKind::Vanilla {
-            ui.label(RichText::new("Loader version").color(theme.secondary));
+            ui.label(RichText::new("Loader version").color(theme.text_secondary));
             ui.add(
                 egui::TextEdit::singleline(&mut form.loader_version)
                     .desired_width(140.0)
@@ -427,7 +435,7 @@ fn profile_fields(
 
     ui.add_space(6.0);
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Java").color(theme.secondary));
+        ui.label(RichText::new("Java").color(theme.text_secondary));
         ComboBox::from_id_salt(format!("{id_prefix}_java"))
             .selected_text(match form.java_kind {
                 JavaKind::Auto => "Auto",
@@ -468,7 +476,7 @@ fn profile_fields(
 
     ui.add_space(6.0);
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Memory").color(theme.secondary));
+        ui.label(RichText::new("Memory").color(theme.text_secondary));
         ui.add(
             egui::DragValue::new(&mut form.memory_mb)
                 .range(512..=65536)
@@ -481,7 +489,7 @@ fn profile_fields(
     ui.label(
         RichText::new("JVM arguments")
             .size(12.0)
-            .color(theme.secondary),
+            .color(theme.text_secondary),
     );
     ui.add(
         egui::TextEdit::multiline(&mut form.jvm_args)

@@ -42,9 +42,9 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                         .color(theme.text),
                 );
                 ui.horizontal(|ui| {
-                    theme.badge(ui, &profile.loader_label(), theme.accent);
+                    theme.badge(ui, &profile.loader_label(), theme.accent_end);
                     if profile.locked {
-                        theme.badge(ui, "Locked", theme.primary);
+                        theme.badge(ui, "Locked", theme.accent_start);
                     }
                 });
             });
@@ -111,7 +111,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
             theme.section_heading(ui, "Version & loader");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if let Some(message) = &state.manifest_error {
-                    ui.label(RichText::new(message).size(12.0).color(theme.primary));
+                    ui.label(RichText::new(message).size(12.0).color(theme.accent_start));
                 }
                 if state.manifest_loading {
                     ui.spinner();
@@ -126,7 +126,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
         let locked = profile.locked;
         ui.add_enabled_ui(!locked, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Version").color(theme.secondary));
+                ui.label(RichText::new("Version").color(theme.text_secondary));
                 let manifest = state.manifest.clone();
                 if let Some(manifest) = manifest {
                     let current = state.home_form.game_version.clone();
@@ -167,7 +167,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
             });
 
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Loader").color(theme.secondary));
+                ui.label(RichText::new("Loader").color(theme.text_secondary));
                 ComboBox::from_id_salt("home_loader_kind")
                     .selected_text(format!("{:?}", state.home_form.loader_kind))
                     .width(160.0)
@@ -183,7 +183,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                         }
                     });
                 if state.home_form.loader_kind != LoaderKind::Vanilla {
-                    ui.label(RichText::new("Loader version").color(theme.secondary));
+                    ui.label(RichText::new("Loader version").color(theme.text_secondary));
                     ui.add(
                         egui::TextEdit::singleline(&mut state.home_form.loader_version)
                             .desired_width(140.0)
@@ -205,7 +205,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                     }
                 }
                 if form_changed {
-                    theme.badge(ui, "Unsaved changes", theme.accent);
+                    theme.badge(ui, "Unsaved changes", theme.accent_end);
                 }
             });
         });
@@ -214,7 +214,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
             ui.label(
                 RichText::new("This profile is locked — unlock it on the Profiles page to edit.")
                     .size(12.0)
-                    .color(theme.accent),
+                    .color(theme.accent_end),
             );
         }
     });
@@ -230,18 +230,18 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
             let entries: Vec<_> = state.status_log.iter().rev().take(6).cloned().collect();
             for entry in entries {
                 let color = match entry.kind {
-                    BannerKind::Info => theme.secondary,
-                    BannerKind::Success => theme.accent,
-                    BannerKind::Downloading => theme.primary,
-                    BannerKind::Running => theme.accent,
-                    BannerKind::Failed => theme.primary,
+                    BannerKind::Info => theme.text_secondary,
+                    BannerKind::Success => theme.success,
+                    BannerKind::Downloading => theme.accent_start,
+                    BannerKind::Running => theme.accent_end,
+                    BannerKind::Failed => theme.error,
                 };
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(entry.at.format("%H:%M:%S").to_string())
                             .monospace()
                             .size(11.0)
-                            .color(theme.secondary),
+                            .color(theme.text_secondary),
                     );
                     ui.label(RichText::new(entry.message).size(13.0).color(color));
                 });

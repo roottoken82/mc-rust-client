@@ -23,10 +23,16 @@ use uuid::Uuid;
 use vesper_core::model::{
     Channel, JavaSource, LoaderConfig, LoaderKind, ModEntry, ModSource, Profile,
 };
-use vesper_core::sync::{ThemeSettings, Writer};
+use vesper_core::sync::Writer;
+use vesper_core::theme as core_theme;
 
 use crate::launch;
-use crate::theme::Theme;
+use crate::theme::{Theme, import_theme_json, validate_core_theme};
+
+/// SettingsStore key holding the id of the active theme.
+const KEY_THEME_ACTIVE: &str = "theme_active";
+/// SettingsStore key holding the user-created themes list.
+const KEY_CUSTOM_THEMES: &str = "custom_themes";
 
 /// Startup/open failures before the app can run.
 #[derive(Debug, Error)]
@@ -555,8 +561,9 @@ pub struct AppState {
     pub settings_default_memory: u32,
     pub settings_default_java: JavaSource,
     pub settings_default_jvm_args: String,
-    pub client_theme: ThemeSettings,
-    pub client_theme_loaded_for: Option<Uuid>,
+    pub client_theme: core_theme::Theme,
+    pub custom_themes: Vec<core_theme::Theme>,
+    pub theme_io: String,
     pub logs_content: String,
     pub logs_error: Option<String>,
     pub logs_modified: Option<SystemTime>,
@@ -627,16 +634,36 @@ impl AppState {
                 loader_kind: LoaderKind::Vanilla,
                 loader_version: String::new(),
             });
-        let client_theme = selected_profile
-            .and_then(|id| profiles.iter().find(|p| p.id == id))
-            .map(|p| p.client_settings.theme.clone())
-            .unwrap_or_default();
+        let (client_theme, custom_themes) = {
+            let guard = lock_backend(&backend);
+            let custom_themes: Vec<core_theme::Theme> = guard
+                .settings
+                .get_json(KEY_CUSTOM_THEMES)
+                .map_err(AppError::Storage)?
+                .unwrap_or_default();
+            let active_id: Option<String> = guard
+                .settings
+                .get_json(KEY_THEME_ACTIVE)
+                .map_err(AppError::Storage)?;
+            let client_theme = active_id
+                .as_deref()
+                .and_then(|id| {
+                    custom_themes
+                        .iter()
+                        .find(|theme| theme.id == id)
+                        .cloned()
+                        .or_else(|| core_theme::builtin(id))
+                })
+                .unwrap_or_else(core_theme::classic);
+            (client_theme, custom_themes)
+        };
+        let theme = Theme::from_core(&client_theme);
         let custom_dir = match &prefs.data_dir {
             DataDirPref::Custom(path) => path.clone(),
             _ => String::new(),
         };
         let mut app = Self {
-            theme: Theme::new(),
+            theme,
             backend,
             paths: active_paths,
             settings_data_dir: prefs.data_dir.clone(),
@@ -657,7 +684,8 @@ impl AppState {
             home_form,
             home_loaded_for: selected_profile,
             client_theme,
-            client_theme_loaded_for: selected_profile,
+            custom_themes,
+            theme_io: String::new(),
             prefs,
             active_page: Page::Home,
             profiles,
@@ -760,16 +788,11 @@ impl AppState {
                     self.home_form = HomeForm::from_profile(profile);
                     self.home_loaded_for = Some(profile.id);
                 }
-                if self.client_theme_loaded_for != Some(profile.id) {
-                    self.client_theme = profile.client_settings.theme.clone();
-                    self.client_theme_loaded_for = Some(profile.id);
-                }
             }
             None => {
                 if self.edit_loaded_for.is_some() {
                     self.edit_loaded_for = None;
                     self.home_loaded_for = None;
-                    self.client_theme_loaded_for = None;
                 }
             }
         }
@@ -800,7 +823,6 @@ impl AppState {
             self.selected_profile = id;
             self.edit_loaded_for = None;
             self.home_loaded_for = None;
-            self.client_theme_loaded_for = None;
             self.delete_confirm = None;
         }
         self.sync_forms();
@@ -820,7 +842,6 @@ impl AppState {
                 self.selected_profile = self.profiles.first().map(|p| p.id);
                 self.edit_loaded_for = None;
                 self.home_loaded_for = None;
-                self.client_theme_loaded_for = None;
             }
         } else if let Some(first) = self.profiles.first() {
             self.selected_profile = Some(first.id);
@@ -1006,7 +1027,6 @@ impl AppState {
         self.selected_profile = self.profiles.first().map(|p| p.id);
         self.edit_loaded_for = None;
         self.home_loaded_for = None;
-        self.client_theme_loaded_for = None;
         self.delete_confirm = None;
         self.local_modpacks.clear();
         self.logs_content.clear();
@@ -1214,7 +1234,6 @@ impl AppState {
         self.delete_confirm = None;
         self.edit_loaded_for = None;
         self.home_loaded_for = None;
-        self.client_theme_loaded_for = None;
         self.sync_forms();
         Ok(())
     }
@@ -1306,7 +1325,126 @@ impl AppState {
         Ok(())
     }
 
-    pub fn save_client_theme(&mut self, theme: &ThemeSettings) -> Result<(), String> {
+    fn persist_theme_settings(&self, active_id: &str) -> Result<(), String> {
+        let guard = lock_backend(&self.backend);
+        guard
+            .settings
+            .set_json(KEY_THEME_ACTIVE, &active_id)
+            .map_err(|e| e.to_string())?;
+        guard
+            .settings
+            .set_json(KEY_CUSTOM_THEMES, &self.custom_themes)
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    fn unique_custom_id(&self, base: &str) -> String {
+        let trimmed = base.trim();
+        let seed = if trimmed.is_empty() { "theme" } else { trimmed };
+        let candidate = format!("custom-{seed}");
+        if core_theme::builtin(&candidate).is_none()
+            && !self.custom_themes.iter().any(|theme| theme.id == candidate)
+        {
+            return candidate;
+        }
+        loop {
+            let id = format!("custom-{}", Uuid::new_v4());
+            if core_theme::builtin(&id).is_none()
+                && !self.custom_themes.iter().any(|theme| theme.id == id)
+            {
+                return id;
+            }
+        }
+    }
+
+    /// Resolve `client_theme` into the egui design tokens used this frame.
+    pub fn refresh_ui_theme(&mut self) {
+        self.theme = Theme::from_core(&self.client_theme);
+    }
+
+    /// Select a theme immediately and persist the active theme id.
+    pub fn select_theme(&mut self, theme: core_theme::Theme) -> Result<(), String> {
+        self.client_theme = theme;
+        self.theme = Theme::from_core(&self.client_theme);
+        self.persist_theme_settings(&self.client_theme.id)
+    }
+
+    /// Start a new custom theme by copying the active theme.
+    pub fn create_custom_theme(&mut self) {
+        let mut next = self.client_theme.clone();
+        let base_name = next.name.trim();
+        next.id = self.unique_custom_id(&next.id);
+        next.name = if base_name.is_empty() {
+            "Custom theme".to_string()
+        } else {
+            format!("{base_name} Custom")
+        };
+        next.preset = None;
+        self.client_theme = next;
+        self.theme = Theme::from_core(&self.client_theme);
+    }
+
+    /// Validate, persist and sync the active theme to the selected profile.
+    pub fn save_theme(&mut self) -> Result<(), String> {
+        validate_core_theme(&self.client_theme)?;
+        let mut theme = self.client_theme.clone();
+        if theme.name.trim().is_empty() {
+            return Err("theme name cannot be empty".to_string());
+        }
+        let modified_builtin = theme.is_builtin()
+            && core_theme::builtin(theme.id.as_str()).is_some_and(|builtin| {
+                builtin.colors != theme.colors || builtin.name != theme.name
+            });
+        if modified_builtin {
+            if let Some(builtin) = core_theme::builtin(theme.id.as_str())
+                && builtin.name == theme.name
+            {
+                theme.name = format!("{} Custom", theme.name);
+            }
+            theme.id = self.unique_custom_id(&theme.id);
+            theme.preset = None;
+        }
+        if theme.preset.is_none() {
+            if theme.id.trim().is_empty() || core_theme::builtin(theme.id.as_str()).is_some() {
+                theme.id = self.unique_custom_id(&theme.id);
+            }
+            if let Some(existing) = self.custom_themes.iter_mut().find(|t| t.id == theme.id) {
+                *existing = theme.clone();
+            } else {
+                self.custom_themes.push(theme.clone());
+            }
+        }
+        self.client_theme = theme;
+        self.persist_theme_settings(&self.client_theme.id)?;
+        self.theme = Theme::from_core(&self.client_theme);
+        if self.selected_profile.is_some() {
+            let active = self.client_theme.clone();
+            self.save_client_theme(&active)?;
+        }
+        Ok(())
+    }
+
+    /// Import a `vesper-theme` JSON document as a custom theme.
+    pub fn import_theme(&mut self, json: &str) -> Result<(), String> {
+        let mut theme = import_theme_json(json)?;
+        theme.preset = None;
+        if theme.name.trim().is_empty() {
+            theme.name = "Imported theme".to_string();
+        }
+        if theme.id.trim().is_empty() || core_theme::builtin(theme.id.as_str()).is_some() {
+            theme.id = self.unique_custom_id(&theme.id);
+        }
+        if let Some(existing) = self.custom_themes.iter_mut().find(|t| t.id == theme.id) {
+            *existing = theme.clone();
+        } else {
+            self.custom_themes.push(theme.clone());
+        }
+        self.client_theme = theme;
+        self.theme = Theme::from_core(&self.client_theme);
+        self.persist_theme_settings(&self.client_theme.id)
+    }
+
+    pub fn save_client_theme(&mut self, theme: &core_theme::Theme) -> Result<(), String> {
         let id = self
             .selected_profile
             .ok_or_else(|| "select a profile first".to_string())?;
@@ -1327,7 +1465,6 @@ impl AppState {
             .update_client_settings(id, payload)
             .map_err(|e| e.to_string())?;
         self.reload_profiles()?;
-        self.client_theme_loaded_for = None;
         self.sync_forms();
         Ok(())
     }

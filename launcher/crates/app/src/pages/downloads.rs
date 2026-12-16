@@ -63,7 +63,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
 
 fn job_card(ui: &mut Ui, theme: &Theme, job: &crate::state::DownloadJob, state: &mut AppState) {
     egui::Frame::new()
-        .fill(theme.surface)
+        .fill(theme.card_bg)
         .stroke(egui::Stroke::new(1.0, theme.border()))
         .corner_radius(egui::CornerRadius::same(10))
         .inner_margin(egui::Margin::same(12))
@@ -83,10 +83,10 @@ fn job_card(ui: &mut Ui, theme: &Theme, job: &crate::state::DownloadJob, state: 
                         state.cancel_job(job.id);
                     }
                     let (label, color) = match &job.state {
-                        JobState::Running => ("Downloading", theme.primary),
-                        JobState::Done => ("Done", theme.accent),
-                        JobState::Failed(_) => ("Failed", theme.primary),
-                        JobState::Canceled => ("Canceled", theme.secondary),
+                        JobState::Running => ("Downloading", theme.accent_start),
+                        JobState::Done => ("Done", theme.success),
+                        JobState::Failed(_) => ("Failed", theme.error),
+                        JobState::Canceled => ("Canceled", theme.text_secondary),
                     };
                     theme.badge(ui, label, color);
                 });
@@ -102,12 +102,7 @@ fn job_card(ui: &mut Ui, theme: &Theme, job: &crate::state::DownloadJob, state: 
                         format_bytes(total),
                         fraction.clamp(0.0, 1.0) * 100.0
                     );
-                    ui.add(
-                        egui::ProgressBar::new(fraction.clamp(0.0, 1.0))
-                            .desired_width(ui.available_width())
-                            .fill(theme.primary)
-                            .text(text),
-                    );
+                    theme.progress_bar(ui, fraction.clamp(0.0, 1.0), &text);
                 }
                 None => {
                     ui.horizontal(|ui| {
@@ -125,7 +120,7 @@ fn job_card(ui: &mut Ui, theme: &Theme, job: &crate::state::DownloadJob, state: 
 
             if let JobState::Failed(reason) = &job.state {
                 ui.add_space(4.0);
-                ui.label(RichText::new(reason).size(12.0).color(theme.primary));
+                ui.label(RichText::new(reason).size(12.0).color(theme.error));
             }
         });
 }
