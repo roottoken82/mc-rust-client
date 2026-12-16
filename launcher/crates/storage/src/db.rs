@@ -3,8 +3,8 @@ use std::sync::{Mutex, MutexGuard};
 
 use rusqlite::Connection;
 
-use crate::migrate;
 use crate::error::{Result, StorageError};
+use crate::migrate;
 
 /// A small wrapper around a single SQLite connection guarded by a mutex.
 /// Open with [`Database::open`] (file) or [`Database::in_memory`] (tests).

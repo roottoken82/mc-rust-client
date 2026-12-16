@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use reqwest::{Client, StatusCode};
-use ring::aead::{self, Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
+use ring::aead::{self, AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use ring::pbkdf2;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
@@ -27,10 +27,7 @@ pub enum AuthError {
     #[error("request failed: {0}")]
     Request(#[from] reqwest::Error),
     #[error("Microsoft/Minecraft API returned error `{error}`: {description}")]
-    Api {
-        error: String,
-        description: String,
-    },
+    Api { error: String, description: String },
     #[error("device code flow expired; start again")]
     Expired,
     #[error("authorization declined by user")]
@@ -132,12 +129,18 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 impl FileTokenStore {
     /// Machine-keyed store (creates/uses a 0600 key file next to the data dir).
     pub fn new(path: PathBuf) -> Self {
-        Self { path, key_source: StoreKeySource::Machine }
+        Self {
+            path,
+            key_source: StoreKeySource::Machine,
+        }
     }
 
     /// Passphrase-keyed store (optional portable-mode encryption).
     pub fn with_passphrase(path: PathBuf, passphrase: &str) -> Result<Self> {
-        Ok(Self { path, key_source: StoreKeySource::Passphrase(passphrase.as_bytes().to_vec()) })
+        Ok(Self {
+            path,
+            key_source: StoreKeySource::Passphrase(passphrase.as_bytes().to_vec()),
+        })
     }
 
     fn machine_key_path(&self) -> PathBuf {
@@ -160,7 +163,10 @@ impl FileTokenStore {
                 )));
             }
             Err(source) => {
-                return Err(AuthError::Io { path: key_path.display().to_string(), source });
+                return Err(AuthError::Io {
+                    path: key_path.display().to_string(),
+                    source,
+                });
             }
         };
         key_from_bytes(&bytes, &key_path)
@@ -172,7 +178,10 @@ impl FileTokenStore {
             Ok(bytes) => return key_from_bytes(&bytes, &key_path),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
             Err(source) => {
-                return Err(AuthError::Io { path: key_path.display().to_string(), source });
+                return Err(AuthError::Io {
+                    path: key_path.display().to_string(),
+                    source,
+                });
             }
         }
 
@@ -180,8 +189,10 @@ impl FileTokenStore {
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
-        fs::create_dir_all(parent)
-            .map_err(|source| AuthError::Io { path: parent.display().to_string(), source })?;
+        fs::create_dir_all(parent).map_err(|source| AuthError::Io {
+            path: parent.display().to_string(),
+            source,
+        })?;
 
         let mut key = [0u8; KEY_LEN];
         random_bytes(&mut key)?;
@@ -200,18 +211,26 @@ impl FileTokenStore {
                 drop(file);
                 if let Err(source) = write_result {
                     let _ = fs::remove_file(&key_path);
-                    return Err(AuthError::Io { path: key_path.display().to_string(), source });
+                    return Err(AuthError::Io {
+                        path: key_path.display().to_string(),
+                        source,
+                    });
                 }
                 set_private_permissions(&key_path)?;
                 Ok(key)
             }
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
                 // Another process created the key concurrently.
-                let bytes = fs::read(&key_path)
-                    .map_err(|source| AuthError::Io { path: key_path.display().to_string(), source })?;
+                let bytes = fs::read(&key_path).map_err(|source| AuthError::Io {
+                    path: key_path.display().to_string(),
+                    source,
+                })?;
                 key_from_bytes(&bytes, &key_path)
             }
-            Err(source) => Err(AuthError::Io { path: key_path.display().to_string(), source }),
+            Err(source) => Err(AuthError::Io {
+                path: key_path.display().to_string(),
+                source,
+            }),
         }
     }
 }
@@ -244,15 +263,23 @@ fn make_aead_key(key_bytes: [u8; KEY_LEN]) -> Result<LessSafeKey> {
 fn derive_passphrase_key(passphrase: &[u8], salt: &[u8; SALT_LEN]) -> Result<LessSafeKey> {
     let mut key_bytes = [0u8; KEY_LEN];
     let iterations = NonZeroU32::new(PBKDF2_ITERATIONS).expect("nonzero pbkdf2 iterations");
-    pbkdf2::derive(pbkdf2::PBKDF2_HMAC_SHA256, iterations, salt, passphrase, &mut key_bytes);
+    pbkdf2::derive(
+        pbkdf2::PBKDF2_HMAC_SHA256,
+        iterations,
+        salt,
+        passphrase,
+        &mut key_bytes,
+    );
     make_aead_key(key_bytes)
 }
 
 #[cfg(unix)]
 fn set_private_permissions(path: &Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o600))
-        .map_err(|source| AuthError::Io { path: path.display().to_string(), source })
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(|source| AuthError::Io {
+        path: path.display().to_string(),
+        source,
+    })
 }
 
 #[cfg(not(unix))]
@@ -265,10 +292,15 @@ fn write_private_file(path: &Path, bytes: &[u8]) -> Result<()> {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    fs::create_dir_all(parent)
-        .map_err(|source| AuthError::Io { path: parent.display().to_string(), source })?;
+    fs::create_dir_all(parent).map_err(|source| AuthError::Io {
+        path: parent.display().to_string(),
+        source,
+    })?;
 
-    let file_name = path.file_name().and_then(|s| s.to_str()).unwrap_or("token-store");
+    let file_name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("token-store");
     let tmp = parent.join(format!(
         ".{file_name}.tmp.{}.{}",
         std::process::id(),
@@ -283,14 +315,18 @@ fn write_private_file(path: &Path, bytes: &[u8]) -> Result<()> {
         opts.mode(0o600);
     }
 
-    let mut file = opts
-        .open(&tmp)
-        .map_err(|source| AuthError::Io { path: tmp.display().to_string(), source })?;
+    let mut file = opts.open(&tmp).map_err(|source| AuthError::Io {
+        path: tmp.display().to_string(),
+        source,
+    })?;
     let write_result = file.write_all(bytes).and_then(|_| file.sync_all());
     drop(file);
     if let Err(source) = write_result {
         let _ = fs::remove_file(&tmp);
-        return Err(AuthError::Io { path: tmp.display().to_string(), source });
+        return Err(AuthError::Io {
+            path: tmp.display().to_string(),
+            source,
+        });
     }
     if let Err(source) = set_private_permissions(&tmp) {
         let _ = fs::remove_file(&tmp);
@@ -298,7 +334,10 @@ fn write_private_file(path: &Path, bytes: &[u8]) -> Result<()> {
     }
     if let Err(source) = fs::rename(&tmp, path) {
         let _ = fs::remove_file(&tmp);
-        return Err(AuthError::Io { path: path.display().to_string(), source });
+        return Err(AuthError::Io {
+            path: path.display().to_string(),
+            source,
+        });
     }
     Ok(())
 }
@@ -320,10 +359,14 @@ impl TokenStore for FileTokenStore {
 
         let header_len = STORE_MAGIC.len() + 2;
         if data.len() < header_len {
-            return Err(AuthError::Store("token store file is truncated".to_string()));
+            return Err(AuthError::Store(
+                "token store file is truncated".to_string(),
+            ));
         }
         if &data[..STORE_MAGIC.len()] != STORE_MAGIC {
-            return Err(AuthError::Store("token store file has an invalid header".to_string()));
+            return Err(AuthError::Store(
+                "token store file has an invalid header".to_string(),
+            ));
         }
         let version = data[STORE_MAGIC.len()];
         if version != STORE_VERSION {
@@ -350,7 +393,9 @@ impl TokenStore for FileTokenStore {
                     ));
                 };
                 if data.len() < pos + SALT_LEN {
-                    return Err(AuthError::Store("token store file is truncated".to_string()));
+                    return Err(AuthError::Store(
+                        "token store file is truncated".to_string(),
+                    ));
                 }
                 let mut salt = [0u8; SALT_LEN];
                 salt.copy_from_slice(&data[pos..pos + SALT_LEN]);
@@ -365,7 +410,9 @@ impl TokenStore for FileTokenStore {
         };
 
         if data.len() < pos + aead::NONCE_LEN + aead::AES_256_GCM.tag_len() {
-            return Err(AuthError::Store("token store file is truncated".to_string()));
+            return Err(AuthError::Store(
+                "token store file is truncated".to_string(),
+            ));
         }
         let header = data[..pos].to_vec();
         let mut nonce_bytes = [0u8; aead::NONCE_LEN];
@@ -378,7 +425,8 @@ impl TokenStore for FileTokenStore {
             .open_in_place(nonce, Aad::from(&header), &mut ciphertext)
             .map_err(|_| {
                 AuthError::Store(
-                    "failed to decrypt token store (wrong passphrase or corrupted file)".to_string(),
+                    "failed to decrypt token store (wrong passphrase or corrupted file)"
+                        .to_string(),
                 )
             })?;
         Ok(serde_json::from_slice(plaintext)?)
@@ -441,7 +489,8 @@ impl Default for Endpoints {
             token: "https://login.microsoftonline.com/consumers/oauth2/v2.0/token".to_string(),
             xbl: "https://user.auth.xboxlive.com/user/authenticate".to_string(),
             xsts: "https://xsts.auth.xboxlive.com/xsts/authorize".to_string(),
-            mc_login: "https://api.minecraftservices.com/authentication/login_with_xbox".to_string(),
+            mc_login: "https://api.minecraftservices.com/authentication/login_with_xbox"
+                .to_string(),
             mc_entitlements: "https://api.minecraftservices.com/entitlements/mcstore".to_string(),
             mc_profile: "https://api.minecraftservices.com/minecraft/profile".to_string(),
         }
@@ -547,19 +596,32 @@ fn parse_api_error(status: StatusCode, body: &str) -> AuthError {
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default()
                 .to_string();
-            return AuthError::Api { error: format!("XErr {code}"), description: message };
+            return AuthError::Api {
+                error: format!("XErr {code}"),
+                description: message,
+            };
         }
     }
     let description: String = body.chars().take(300).collect();
-    AuthError::Api { error: format!("HTTP {}", status.as_u16()), description }
+    AuthError::Api {
+        error: format!("HTTP {}", status.as_u16()),
+        description,
+    }
 }
 
 impl AuthManager {
     /// `client_id` is the Azure AD app registration (public client) the
     /// operator owns. Pass `None` to read `VESPER_MS_CLIENT_ID`.
     pub fn new(client: Client, store: Arc<dyn TokenStore>, client_id: Option<String>) -> Self {
-        let client_id = client_id.or_else(|| std::env::var("VESPER_MS_CLIENT_ID").ok()).unwrap_or_default();
-        Self { client, store, client_id, endpoints: Endpoints::default() }
+        let client_id = client_id
+            .or_else(|| std::env::var("VESPER_MS_CLIENT_ID").ok())
+            .unwrap_or_default();
+        Self {
+            client,
+            store,
+            client_id,
+            endpoints: Endpoints::default(),
+        }
     }
 
     fn client_id(&self) -> Result<&str> {
@@ -578,7 +640,10 @@ impl AuthManager {
         let response = self
             .client
             .post(&self.endpoints.device_code)
-            .form(&[("client_id", client_id.as_str()), ("scope", DEVICE_CODE_SCOPE)])
+            .form(&[
+                ("client_id", client_id.as_str()),
+                ("scope", DEVICE_CODE_SCOPE),
+            ])
             .send()
             .await?;
         let status = response.status();
@@ -645,7 +710,11 @@ impl AuthManager {
     }
 
     /// Poll until done/expired/declined, invoking `on_pending` between ticks.
-    pub async fn complete(&self, device: &DeviceCodeResponse, mut on_pending: impl FnMut()) -> Result<Account> {
+    pub async fn complete(
+        &self,
+        device: &DeviceCodeResponse,
+        mut on_pending: impl FnMut(),
+    ) -> Result<Account> {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(device.expires_in);
         let mut interval = device.interval;
         loop {
@@ -737,7 +806,8 @@ impl AuthManager {
             "RelyingParty": "http://auth.xboxlive.com",
             "TokenType": "JWT",
         });
-        let xbl: XboxAuthResponse = serde_json::from_str(&self.post_json(&self.endpoints.xbl, &xbl_body).await?)?;
+        let xbl: XboxAuthResponse =
+            serde_json::from_str(&self.post_json(&self.endpoints.xbl, &xbl_body).await?)?;
         let mut uhs = xbl
             .display_claims
             .xui
@@ -763,7 +833,8 @@ impl AuthManager {
             "RelyingParty": "rp://api.minecraftservices.com/",
             "TokenType": "JWT",
         });
-        let xsts: XboxAuthResponse = serde_json::from_str(&self.post_json(&self.endpoints.xsts, &xsts_body).await?)?;
+        let xsts: XboxAuthResponse =
+            serde_json::from_str(&self.post_json(&self.endpoints.xsts, &xsts_body).await?)?;
         if xsts.token.is_empty() {
             return Err(AuthError::Api {
                 error: "invalid_response".to_string(),
@@ -785,8 +856,11 @@ impl AuthManager {
         let login_body = serde_json::json!({
             "identityToken": format!("XBL3.0 x={uhs};{}", xsts.token),
         });
-        let mc_login: MinecraftLoginResponse =
-            serde_json::from_str(&self.post_json(&self.endpoints.mc_login, &login_body).await?)?;
+        let mc_login: MinecraftLoginResponse = serde_json::from_str(
+            &self
+                .post_json(&self.endpoints.mc_login, &login_body)
+                .await?,
+        )?;
         if mc_login.access_token.is_empty() {
             return Err(AuthError::Api {
                 error: "invalid_response".to_string(),
@@ -832,7 +906,11 @@ impl AuthManager {
         }
         let profile: MinecraftProfile = serde_json::from_str(&body)?;
 
-        let expires_in = if mc_login.expires_in > 0 { mc_login.expires_in } else { ms_expires_in };
+        let expires_in = if mc_login.expires_in > 0 {
+            mc_login.expires_in
+        } else {
+            ms_expires_in
+        };
         let max_secs = 10 * 365 * 24 * 60 * 60;
         let secs = i64::try_from(expires_in.min(max_secs)).unwrap_or(0);
         Ok(Account {
@@ -857,7 +935,11 @@ impl AuthManager {
 
     fn persist_account(&self, account: &Account, activate: bool) -> Result<()> {
         let mut store = self.store.load()?;
-        match store.accounts.iter_mut().find(|existing| existing.uuid == account.uuid) {
+        match store
+            .accounts
+            .iter_mut()
+            .find(|existing| existing.uuid == account.uuid)
+        {
             Some(existing) => *existing = account.clone(),
             None => store.accounts.push(account.clone()),
         }
@@ -874,7 +956,10 @@ impl AuthManager {
     pub fn active(&self) -> Result<Option<Account>> {
         let store = self.store.load()?;
         let active = store.active.as_deref();
-        Ok(store.accounts.into_iter().find(|a| Some(a.uuid.as_str()) == active))
+        Ok(store
+            .accounts
+            .into_iter()
+            .find(|a| Some(a.uuid.as_str()) == active))
     }
 
     pub fn set_active(&self, uuid: &str) -> Result<()> {
@@ -971,11 +1056,17 @@ mod tests {
 
         // A fresh instance with the same path reuses the machine key.
         let reopened = FileTokenStore::new(path.clone());
-        assert_eq!(reopened.load().unwrap().accounts[0].access_token, payload.accounts[0].access_token);
+        assert_eq!(
+            reopened.load().unwrap().accounts[0].access_token,
+            payload.accounts[0].access_token
+        );
 
         // Tokens must not appear in plaintext on disk.
         let raw = fs::read(&path).unwrap();
-        assert!(!raw.windows(b"super-secret".len()).any(|w| w == b"super-secret"));
+        assert!(
+            !raw.windows(b"super-secret".len())
+                .any(|w| w == b"super-secret")
+        );
         assert!(raw.starts_with(STORE_MAGIC));
 
         #[cfg(unix)]
@@ -995,18 +1086,28 @@ mod tests {
         let path = dir.path.join("accounts.enc");
         let payload = sample_store();
 
-        let store = FileTokenStore::with_passphrase(path.clone(), "correct horse battery staple").unwrap();
+        let store =
+            FileTokenStore::with_passphrase(path.clone(), "correct horse battery staple").unwrap();
         store.save(&payload).unwrap();
 
         let loaded = store.load().unwrap();
-        assert_eq!(loaded.accounts[0].access_token, payload.accounts[0].access_token);
+        assert_eq!(
+            loaded.accounts[0].access_token,
+            payload.accounts[0].access_token
+        );
 
         let raw = fs::read(&path).unwrap();
-        assert!(!raw.windows(b"super-secret".len()).any(|w| w == b"super-secret"));
+        assert!(
+            !raw.windows(b"super-secret".len())
+                .any(|w| w == b"super-secret")
+        );
 
         let wrong = FileTokenStore::with_passphrase(path.clone(), "wrong passphrase").unwrap();
         let err = wrong.load().unwrap_err();
-        assert!(matches!(err, AuthError::Store(_)), "unexpected error: {err:?}");
+        assert!(
+            matches!(err, AuthError::Store(_)),
+            "unexpected error: {err:?}"
+        );
 
         let machine = FileTokenStore::new(path);
         assert!(matches!(machine.load().unwrap_err(), AuthError::Store(_)));

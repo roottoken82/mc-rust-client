@@ -12,11 +12,41 @@ use vesper_core::sync::{Anchor, FeatureState, HudElement, KeyBinding, Rgba, Sync
 /// Default keybindings (action id → binding).
 pub fn default_hotkeys() -> BTreeMap<String, KeyBinding> {
     let mut m = BTreeMap::new();
-    m.insert(action::ZOOM.into(), KeyBinding { key: "key.keyboard.c".into(), modifiers: vec![] });
-    m.insert(action::OPEN_MOD_MENU.into(), KeyBinding { key: "key.keyboard.right.shift".into(), modifiers: vec![] });
-    m.insert(action::TOGGLE_HUD.into(), KeyBinding { key: "key.keyboard.h".into(), modifiers: vec![] });
-    m.insert(action::OPEN_HUD_EDITOR.into(), KeyBinding { key: "key.keyboard.o".into(), modifiers: vec![] });
-    m.insert(action::TOGGLE_SPRINT.into(), KeyBinding { key: "key.keyboard.r".into(), modifiers: vec![] });
+    m.insert(
+        action::ZOOM.into(),
+        KeyBinding {
+            key: "key.keyboard.c".into(),
+            modifiers: vec![],
+        },
+    );
+    m.insert(
+        action::OPEN_MOD_MENU.into(),
+        KeyBinding {
+            key: "key.keyboard.right.shift".into(),
+            modifiers: vec![],
+        },
+    );
+    m.insert(
+        action::TOGGLE_HUD.into(),
+        KeyBinding {
+            key: "key.keyboard.h".into(),
+            modifiers: vec![],
+        },
+    );
+    m.insert(
+        action::OPEN_HUD_EDITOR.into(),
+        KeyBinding {
+            key: "key.keyboard.o".into(),
+            modifiers: vec![],
+        },
+    );
+    m.insert(
+        action::TOGGLE_SPRINT.into(),
+        KeyBinding {
+            key: "key.keyboard.r".into(),
+            modifiers: vec![],
+        },
+    );
     m
 }
 
@@ -51,8 +81,20 @@ pub fn default_hud() -> BTreeMap<String, HudElement> {
 /// Default feature states (feature id → state).
 pub fn default_features() -> BTreeMap<String, FeatureState> {
     let mut m = BTreeMap::new();
-    m.insert(vesper_core::ids::feature::ZOOM.into(), FeatureState { enabled: true, settings: Default::default() });
-    m.insert(vesper_core::ids::feature::CPS.into(), FeatureState { enabled: true, settings: Default::default() });
+    m.insert(
+        vesper_core::ids::feature::ZOOM.into(),
+        FeatureState {
+            enabled: true,
+            settings: Default::default(),
+        },
+    );
+    m.insert(
+        vesper_core::ids::feature::CPS.into(),
+        FeatureState {
+            enabled: true,
+            settings: Default::default(),
+        },
+    );
     m
 }
 

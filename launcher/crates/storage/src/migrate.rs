@@ -8,10 +8,9 @@ use rusqlite::Connection;
 use crate::error::{Result, StorageError};
 
 /// `(target_version, sql)`. Applied in order inside a single transaction.
-const MIGRATIONS: &[(i32, &str)] = &[
-    (
-        1,
-        r#"
+const MIGRATIONS: &[(i32, &str)] = &[(
+    1,
+    r#"
         CREATE TABLE profiles (
             id              TEXT PRIMARY KEY,
             name            TEXT NOT NULL,
@@ -37,8 +36,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
             value TEXT NOT NULL
         );
         "#,
-    ),
-];
+)];
 
 /// Run all pending migrations.
 pub fn run(conn: &mut Connection) -> Result<()> {
@@ -76,7 +74,9 @@ mod tests {
     fn fresh_db_reaches_latest_version() {
         let mut conn = Connection::open_in_memory().unwrap();
         run(&mut conn).unwrap();
-        let v: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        let v: i32 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(v, MIGRATIONS.last().unwrap().0);
     }
 
@@ -85,7 +85,9 @@ mod tests {
         let mut conn = Connection::open_in_memory().unwrap();
         run(&mut conn).unwrap();
         run(&mut conn).unwrap();
-        let v: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        let v: i32 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(v, MIGRATIONS.last().unwrap().0);
     }
 }

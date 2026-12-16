@@ -1,8 +1,8 @@
 //! Global launcher settings (key/value JSON store). Profile-scoped settings
 //! live on the profile row itself (see [`crate::profiles`]).
 
-use serde::de::DeserializeOwned;
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 use crate::db::Database;
 use crate::error::Result;
@@ -34,17 +34,22 @@ impl SettingsStore {
     pub fn get_json<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>> {
         let conn = self.db.conn();
         let raw: Option<String> = conn
-            .query_row("SELECT value FROM settings WHERE key = ?1", (key,), |r| r.get(0))
+            .query_row("SELECT value FROM settings WHERE key = ?1", (key,), |r| {
+                r.get(0)
+            })
             .map(Some)
             .or_else(|e| match e {
                 rusqlite::Error::QueryReturnedNoRows => Ok(None),
                 other => Err(other),
             })?;
-        raw.map(|r| serde_json::from_str(&r).map_err(Into::into)).transpose()
+        raw.map(|r| serde_json::from_str(&r).map_err(Into::into))
+            .transpose()
     }
 
     pub fn delete(&self, key: &str) -> Result<()> {
-        self.db.conn().execute("DELETE FROM settings WHERE key = ?1", (key,))?;
+        self.db
+            .conn()
+            .execute("DELETE FROM settings WHERE key = ?1", (key,))?;
         Ok(())
     }
 }
@@ -61,10 +66,16 @@ mod tests {
         assert!(store.get_json::<serde_json::Value>("k").unwrap().is_none());
 
         store.set_json("k", &json!({"a": 1})).unwrap();
-        assert_eq!(store.get_json::<serde_json::Value>("k").unwrap(), Some(json!({"a": 1})));
+        assert_eq!(
+            store.get_json::<serde_json::Value>("k").unwrap(),
+            Some(json!({"a": 1}))
+        );
 
         store.set_json("k", &json!({"a": 2})).unwrap();
-        assert_eq!(store.get_json::<serde_json::Value>("k").unwrap(), Some(json!({"a": 2})));
+        assert_eq!(
+            store.get_json::<serde_json::Value>("k").unwrap(),
+            Some(json!({"a": 2}))
+        );
 
         store.delete("k").unwrap();
         assert!(store.get_json::<serde_json::Value>("k").unwrap().is_none());

@@ -73,7 +73,11 @@ pub struct ManifestVersion {
 
 impl ManifestVersion {
     pub fn channel(&self) -> Channel {
-        if self.kind == "snapshot" { Channel::Snapshot } else { Channel::Release }
+        if self.kind == "snapshot" {
+            Channel::Snapshot
+        } else {
+            Channel::Release
+        }
     }
 }
 
@@ -348,12 +352,12 @@ impl VersionDetails {
         if native_libs.is_empty() {
             return Ok(());
         }
-        std::fs::create_dir_all(natives_dir)
-            .map_err(|source| io_error(natives_dir, source))?;
+        std::fs::create_dir_all(natives_dir).map_err(|source| io_error(natives_dir, source))?;
         for library in native_libs {
             let jar_path = libraries_dir.join(&library.path);
             let file = File::open(&jar_path).map_err(|source| io_error(&jar_path, source))?;
-            let mut archive = zip::ZipArchive::new(file).map_err(|err| archive_error(&jar_path, &err))?;
+            let mut archive =
+                zip::ZipArchive::new(file).map_err(|err| archive_error(&jar_path, &err))?;
             let exclude = library
                 .natives
                 .as_ref()
@@ -381,8 +385,7 @@ impl VersionDetails {
                 }
                 let out_path = natives_dir.join(relative);
                 if let Some(parent) = out_path.parent() {
-                    std::fs::create_dir_all(parent)
-                        .map_err(|source| io_error(parent, source))?;
+                    std::fs::create_dir_all(parent).map_err(|source| io_error(parent, source))?;
                 }
                 let mut out_file =
                     File::create(&out_path).map_err(|source| io_error(&out_path, source))?;
@@ -449,12 +452,9 @@ pub fn build_launch_command(ctx: &LaunchContext, version: &VersionDetails) -> Re
     let classpath = version.classpath(ctx);
     let jvm_arguments = version.jvm_arguments(ctx);
     let game_arguments = version.game_arguments(ctx);
-    let has_classpath_flag = jvm_arguments.iter().any(|arg| {
-        matches!(
-            arg.as_str(),
-            "-cp" | "-classpath" | "--class-path"
-        )
-    });
+    let has_classpath_flag = jvm_arguments
+        .iter()
+        .any(|arg| matches!(arg.as_str(), "-cp" | "-classpath" | "--class-path"));
 
     let mut command = Command::new(&ctx.java_executable);
     if !ctx.game_dir.as_os_str().is_empty() {
@@ -725,10 +725,7 @@ fn argument_values(values: &[serde_json::Value], os: &str) -> Vec<String> {
     out
 }
 
-fn substitute_arguments(
-    raw: Vec<String>,
-    vars: &[(&'static str, String)],
-) -> Vec<String> {
+fn substitute_arguments(raw: Vec<String>, vars: &[(&'static str, String)]) -> Vec<String> {
     raw.into_iter()
         .filter_map(|argument| {
             let mut result = argument;
@@ -781,10 +778,8 @@ mod tests {
     impl TempDir {
         fn new() -> Self {
             let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-            let path = std::env::temp_dir().join(format!(
-                "vesper-minecraft-test-{}-{id}",
-                std::process::id()
-            ));
+            let path = std::env::temp_dir()
+                .join(format!("vesper-minecraft-test-{}-{id}", std::process::id()));
             std::fs::create_dir_all(&path).expect("create temp dir");
             Self { path }
         }
@@ -901,7 +896,10 @@ mod tests {
         assert_eq!(manifest.versions.len(), 2);
         assert_eq!(manifest.by_channel(Channel::Release).len(), 1);
         assert_eq!(manifest.by_channel(Channel::Snapshot).len(), 1);
-        assert_eq!(manifest.find("1.20.1").map(|v| v.kind.as_str()), Some("release"));
+        assert_eq!(
+            manifest.find("1.20.1").map(|v| v.kind.as_str()),
+            Some("release")
+        );
         assert!(manifest.find("missing").is_none());
     }
 
@@ -913,9 +911,7 @@ mod tests {
         );
         assert_eq!(
             library_path("org.lwjgl:lwjgl:3.3.1:natives-linux").expect("classifier path"),
-            PathBuf::from(
-                "org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-natives-linux.jar"
-            )
+            PathBuf::from("org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-natives-linux.jar")
         );
         assert!(library_path("bad").is_err());
         assert!(library_path("a::1.0").is_err());
@@ -1010,9 +1006,21 @@ mod tests {
         );
         let json: VersionJson = serde_json::from_str(&json_text).expect("parse version");
         let resolved = resolve_libraries(&json.libraries).expect("resolve");
-        assert!(resolved.iter().any(|lib| lib.name == "com.example:base:1.0"));
-        assert!(!resolved.iter().any(|lib| lib.name == "com.example:denied:1.0"));
-        assert!(!resolved.iter().any(|lib| lib.name == "com.example:other:1.0"));
+        assert!(
+            resolved
+                .iter()
+                .any(|lib| lib.name == "com.example:base:1.0")
+        );
+        assert!(
+            !resolved
+                .iter()
+                .any(|lib| lib.name == "com.example:denied:1.0")
+        );
+        assert!(
+            !resolved
+                .iter()
+                .any(|lib| lib.name == "com.example:other:1.0")
+        );
         let native = resolved
             .iter()
             .find(|lib| lib.name == "com.example:native:1.0" && lib.natives.is_some())
@@ -1044,12 +1052,11 @@ mod tests {
         let game = version.game_arguments(&ctx);
         assert!(game.windows(2).any(|pair| pair == ["--username", "Steve"]));
         assert!(game.windows(2).any(|pair| pair == ["--uuid", "uuid-456"]));
-        assert!(game
-            .windows(2)
-            .any(|pair| pair == ["--accessToken", "token-123"]));
-        assert!(game
-            .windows(2)
-            .any(|pair| pair == ["--assetIndex", "5"]));
+        assert!(
+            game.windows(2)
+                .any(|pair| pair == ["--accessToken", "token-123"])
+        );
+        assert!(game.windows(2).any(|pair| pair == ["--assetIndex", "5"]));
         assert!(game.windows(2).any(|pair| pair == ["--version", "1.20.1"]));
         assert!(game.iter().all(|arg| !arg.contains("${")));
         assert!(!game.iter().any(|arg| arg == "${version_type}"));
@@ -1059,10 +1066,7 @@ mod tests {
             "-Djava.library.path={}",
             ctx.natives_dir.display()
         )));
-        assert!(jvm.contains(&format!(
-            "-Dlibrary.dir={}",
-            ctx.libraries_dir.display()
-        )));
+        assert!(jvm.contains(&format!("-Dlibrary.dir={}", ctx.libraries_dir.display())));
         let classpath = jvm
             .iter()
             .position(|arg| arg == "-cp")
@@ -1114,7 +1118,8 @@ mod tests {
                 .compression_method(zip::CompressionMethod::Stored);
             zip.start_file("libexample.so", options).expect("start");
             std::io::Write::write_all(&mut zip, b"native-bytes").expect("write");
-            zip.start_file("META-INF/MANIFEST.MF", options).expect("start");
+            zip.start_file("META-INF/MANIFEST.MF", options)
+                .expect("start");
             std::io::Write::write_all(&mut zip, b"manifest").expect("write");
             zip.finish().expect("finish zip");
         }
@@ -1123,9 +1128,7 @@ mod tests {
             json,
             libraries: vec![ResolvedLibrary {
                 name: "com.example:native:1.0".into(),
-                path: PathBuf::from(
-                    "com/example/native/1.0/native-1.0-natives-linux.jar",
-                ),
+                path: PathBuf::from("com/example/native/1.0/native-1.0-natives-linux.jar"),
                 url: None,
                 sha1: None,
                 natives: Some(NativesSpec {

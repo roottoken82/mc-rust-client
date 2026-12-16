@@ -296,11 +296,7 @@ fn detect_loader(dependencies: &BTreeMap<String, String>) -> String {
     }
 }
 
-fn extract_prefix(
-    zip: &mut zip::ZipArchive<File>,
-    prefix: &str,
-    dest: &Path,
-) -> Result<usize> {
+fn extract_prefix(zip: &mut zip::ZipArchive<File>, prefix: &str, dest: &Path) -> Result<usize> {
     let mut files = 0;
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(zip_err)?;
@@ -329,8 +325,8 @@ fn extract_overrides(archive: &Path, dest: &Path) -> Result<bool> {
 }
 
 fn mod_target_path(path: &str) -> Result<PathBuf> {
-    let rel = safe_relative_path(path)
-        .ok_or_else(|| ModpacksError::PathTraversal(path.to_string()))?;
+    let rel =
+        safe_relative_path(path).ok_or_else(|| ModpacksError::PathTraversal(path.to_string()))?;
     let rel = rel.strip_prefix("mods").unwrap_or(&rel);
     if rel.as_os_str().is_empty() {
         return Err(ModpacksError::PathTraversal(path.to_string()));
@@ -466,8 +462,8 @@ pub fn safe_extract(archive: &Path, dest: &Path) -> Result<usize> {
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(zip_err)?;
         let raw = entry.name().map_err(zip_err)?.into_owned();
-        let rel = safe_relative_path(&raw)
-            .ok_or_else(|| ModpacksError::PathTraversal(raw.clone()))?;
+        let rel =
+            safe_relative_path(&raw).ok_or_else(|| ModpacksError::PathTraversal(raw.clone()))?;
         let is_dir = entry.is_dir();
         let mode = entry.unix_mode();
         if write_zip_entry(&mut entry, is_dir, mode, &raw, &rel, dest)? {
@@ -744,7 +740,10 @@ mod tests {
         }"#;
         build_zip(
             &archive,
-            &[("index.json", index), ("overrides/../../escape.txt", b"bad")],
+            &[
+                ("index.json", index),
+                ("overrides/../../escape.txt", b"bad"),
+            ],
         );
         let dest = dir.join("instance");
         let downloader = DownloadManager::with_client(reqwest::Client::new());
@@ -777,14 +776,10 @@ mod tests {
         let conflicts = detect_conflicts(&installed, &incoming);
         assert_eq!(conflicts.len(), 2);
         assert!(conflicts.iter().any(|c| {
-            c.a == "modrinth:sodium"
-                && c.b == "modrinth:sodium"
-                && c.reason.contains("version")
+            c.a == "modrinth:sodium" && c.b == "modrinth:sodium" && c.reason.contains("version")
         }));
         assert!(conflicts.iter().any(|c| {
-            c.a == "modrinth:lithium"
-                && c.b == "modrinth:other"
-                && c.reason.contains("lithium.jar")
+            c.a == "modrinth:lithium" && c.b == "modrinth:other" && c.reason.contains("lithium.jar")
         }));
     }
 

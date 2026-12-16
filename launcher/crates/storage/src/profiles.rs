@@ -119,7 +119,10 @@ impl ProfileStore {
     }
 
     pub fn delete(&self, id: Uuid) -> Result<()> {
-        let n = self.db.conn().execute("DELETE FROM profiles WHERE id = ?1", (id.to_string(),))?;
+        let n = self
+            .db
+            .conn()
+            .execute("DELETE FROM profiles WHERE id = ?1", (id.to_string(),))?;
         if n == 0 {
             return Err(StorageError::NotFound(id.to_string()));
         }
@@ -127,7 +130,10 @@ impl ProfileStore {
     }
 
     pub fn count(&self) -> Result<usize> {
-        let n: i64 = self.db.conn().query_row("SELECT COUNT(*) FROM profiles", [], |r| r.get(0))?;
+        let n: i64 = self
+            .db
+            .conn()
+            .query_row("SELECT COUNT(*) FROM profiles", [], |r| r.get(0))?;
         Ok(n as usize)
     }
 }
@@ -187,9 +193,11 @@ fn decode(row: &rusqlite::Row<'_>) -> std::result::Result<Profile, rusqlite::Err
         mods: serde_json::from_str(&mods).unwrap_or_default(),
         resource_packs: serde_json::from_str(&resource_packs).unwrap_or_default(),
         instance_dir,
-        client_settings: serde_json::from_str(&client_settings).unwrap_or_else(|_| SyncPayload::new(vesper_core::sync::Writer::Launcher)),
+        client_settings: serde_json::from_str(&client_settings)
+            .unwrap_or_else(|_| SyncPayload::new(vesper_core::sync::Writer::Launcher)),
         locked: locked != 0,
-        last_played: last_played.map(|ms| DateTime::from_timestamp_millis(ms).unwrap_or_else(Utc::now)),
+        last_played: last_played
+            .map(|ms| DateTime::from_timestamp_millis(ms).unwrap_or_else(Utc::now)),
         created_at: DateTime::from_timestamp_millis(created_at).unwrap_or_else(Utc::now),
     })
 }
@@ -200,7 +208,14 @@ mod tests {
     use vesper_core::model::{ModEntry, ResourcePackEntry};
 
     fn sample() -> Profile {
-        let mut p = Profile::new("Test", "1.21.4", LoaderConfig { kind: LoaderKind::Fabric, version: Some("0.16.9".into()) });
+        let mut p = Profile::new(
+            "Test",
+            "1.21.4",
+            LoaderConfig {
+                kind: LoaderKind::Fabric,
+                version: Some("0.16.9".into()),
+            },
+        );
         p.icon = "diamond".into();
         p.memory_mb = 8192;
         p.jvm_args = vec!["-Xms1G".into()];
@@ -212,7 +227,11 @@ mod tests {
             source: vesper_core::model::ModSource::Modrinth,
             enabled: true,
         }];
-        p.resource_packs = vec![ResourcePackEntry { name: "Faithful".into(), file_name: "faithful.zip".into(), enabled: true }];
+        p.resource_packs = vec![ResourcePackEntry {
+            name: "Faithful".into(),
+            file_name: "faithful.zip".into(),
+            enabled: true,
+        }];
         p
     }
 

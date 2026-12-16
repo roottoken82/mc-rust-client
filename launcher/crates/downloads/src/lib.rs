@@ -71,7 +71,9 @@ pub struct DownloadProgress {
 
 impl DownloadProgress {
     pub fn fraction(&self) -> Option<f32> {
-        self.total.filter(|&t| t > 0).map(|t| self.downloaded as f32 / t as f32)
+        self.total
+            .filter(|&t| t > 0)
+            .map(|t| self.downloaded as f32 / t as f32)
     }
 }
 
@@ -174,13 +176,17 @@ impl DownloadManager {
         if existing > 0 {
             request = request.header(RANGE, format!("bytes={existing}-"));
         }
-        let response = request.send().await.map_err(|source| DownloadError::Request {
-            url: url_text.clone(),
-            source,
-        })?;
+        let response = request
+            .send()
+            .await
+            .map_err(|source| DownloadError::Request {
+                url: url_text.clone(),
+                source,
+            })?;
         let status = response.status();
 
-        let (append, start, total) = if existing > 0 && status == reqwest::StatusCode::PARTIAL_CONTENT
+        let (append, start, total) = if existing > 0
+            && status == reqwest::StatusCode::PARTIAL_CONTENT
         {
             let range_total = response
                 .headers()
@@ -395,10 +401,8 @@ mod tests {
     impl TempDir {
         fn new() -> Self {
             let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-            let path = std::env::temp_dir().join(format!(
-                "vesper-downloads-test-{}-{id}",
-                std::process::id()
-            ));
+            let path = std::env::temp_dir()
+                .join(format!("vesper-downloads-test-{}-{id}", std::process::id()));
             std::fs::create_dir_all(&path).expect("create temp dir");
             Self { path }
         }
@@ -617,12 +621,6 @@ mod tests {
         }
         let manager = DownloadManager::new().expect("manager");
         let payload: Payload = manager.fetch_json(&url).await.expect("fetch json");
-        assert_eq!(
-            payload,
-            Payload {
-                ok: true,
-                count: 3
-            }
-        );
+        assert_eq!(payload, Payload { ok: true, count: 3 });
     }
 }

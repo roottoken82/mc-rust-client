@@ -263,7 +263,10 @@ pub fn merge(base: &SyncPayload, incoming: &SyncPayload) -> SyncPayload {
     out
 }
 
-fn merge_map<K: Ord + Clone, V: Clone>(base: &BTreeMap<K, V>, incoming: &BTreeMap<K, V>) -> BTreeMap<K, V> {
+fn merge_map<K: Ord + Clone, V: Clone>(
+    base: &BTreeMap<K, V>,
+    incoming: &BTreeMap<K, V>,
+) -> BTreeMap<K, V> {
     let mut out = base.clone();
     for (k, v) in incoming {
         out.insert(k.clone(), v.clone());
@@ -301,11 +304,7 @@ pub fn save(path: &Path, payload: &SyncPayload) -> Result<()> {
         source,
     })?;
 
-    let tmp = dir.join(format!(
-        ".{}.tmp-{}",
-        SYNC_FILE_NAME,
-        std::process::id()
-    ));
+    let tmp = dir.join(format!(".{}.tmp-{}", SYNC_FILE_NAME, std::process::id()));
     let bytes = serde_json::to_vec_pretty(payload)?;
     std::fs::write(&tmp, bytes).map_err(|source| CoreError::Io {
         path: tmp.display().to_string(),
@@ -342,13 +341,21 @@ mod tests {
                 modifiers: vec!["ctrl".into()],
             },
         );
-        incoming
-            .features
-            .insert("zoom".into(), FeatureState { enabled: true, settings: Default::default() });
+        incoming.features.insert(
+            "zoom".into(),
+            FeatureState {
+                enabled: true,
+                settings: Default::default(),
+            },
+        );
 
         let merged = merge(&base, &incoming);
         assert_eq!(merged.hotkeys["zoom"].key, "key.keyboard.v");
-        assert!(merged.hotkeys["zoom"].modifiers.contains(&"ctrl".to_string()));
+        assert!(
+            merged.hotkeys["zoom"]
+                .modifiers
+                .contains(&"ctrl".to_string())
+        );
         // base-only hud key retained
         assert!(merged.hud.contains_key("fps"));
         // incoming-only feature present
@@ -363,7 +370,10 @@ mod tests {
         p.hud.insert("fps".into(), HudElement::default());
         p.features.insert(
             "cps".into(),
-            FeatureState { enabled: true, settings: serde_json::json!({"scale": 1.5}) },
+            FeatureState {
+                enabled: true,
+                settings: serde_json::json!({"scale": 1.5}),
+            },
         );
         let json = serde_json::to_vec(&p).unwrap();
         let back: SyncPayload = serde_json::from_slice(&json).unwrap();

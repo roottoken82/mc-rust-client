@@ -173,7 +173,11 @@ impl Default for Profile {
 
 impl Profile {
     /// A new profile with sane defaults and a unique id.
-    pub fn new(name: impl Into<String>, game_version: impl Into<String>, loader: LoaderConfig) -> Self {
+    pub fn new(
+        name: impl Into<String>,
+        game_version: impl Into<String>,
+        loader: LoaderConfig,
+    ) -> Self {
         let id = Uuid::new_v4();
         Self {
             name: name.into(),
@@ -197,7 +201,9 @@ impl Profile {
 /// Detect keybinding conflicts across a set of action→binding maps, keyed by
 /// the non-modifier key. Returns bindings that collide (excluding identical
 /// bindings for the same action).
-pub fn find_key_conflicts(bindings: &BTreeMap<String, crate::sync::KeyBinding>) -> Vec<KeyConflict> {
+pub fn find_key_conflicts(
+    bindings: &BTreeMap<String, crate::sync::KeyBinding>,
+) -> Vec<KeyConflict> {
     use std::collections::HashMap;
     let mut by_key: HashMap<(String, Vec<String>), Vec<String>> = HashMap::new();
     for (action, binding) in bindings {
@@ -255,15 +261,24 @@ mod tests {
         let mut map = BTreeMap::new();
         map.insert(
             "zoom".to_string(),
-            KeyBinding { key: "key.keyboard.c".into(), modifiers: vec![] },
+            KeyBinding {
+                key: "key.keyboard.c".into(),
+                modifiers: vec![],
+            },
         );
         map.insert(
             "open_mod_menu".to_string(),
-            KeyBinding { key: "key.keyboard.c".into(), modifiers: vec![] },
+            KeyBinding {
+                key: "key.keyboard.c".into(),
+                modifiers: vec![],
+            },
         );
         map.insert(
             "toggle_hud".to_string(),
-            KeyBinding { key: "key.keyboard.unknown".into(), modifiers: vec![] },
+            KeyBinding {
+                key: "key.keyboard.unknown".into(),
+                modifiers: vec![],
+            },
         );
         let conflicts = find_key_conflicts(&map);
         assert_eq!(conflicts.len(), 1);

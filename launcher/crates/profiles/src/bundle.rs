@@ -21,13 +21,19 @@ pub struct ProfileBundle {
 
 impl ProfileBundle {
     pub fn new(profile: Profile) -> Self {
-        Self { format: FORMAT.to_string(), version: VERSION, profile }
+        Self {
+            format: FORMAT.to_string(),
+            version: VERSION,
+            profile,
+        }
     }
 }
 
 /// Serialize a profile to a JSON string (for export).
 pub fn export_string(profile: &Profile) -> Result<String> {
-    Ok(serde_json::to_string_pretty(&ProfileBundle::new(profile.clone()))?)
+    Ok(serde_json::to_string_pretty(&ProfileBundle::new(
+        profile.clone(),
+    ))?)
 }
 
 /// Parse a profile from a JSON string (for import). Reassigns identity fields
@@ -74,7 +80,14 @@ mod tests {
 
     #[test]
     fn export_import_roundtrip_reassigns_identity() {
-        let mut p = Profile::new("Export Me", "1.21.4", LoaderConfig { kind: LoaderKind::Forge, version: Some("1".into()) });
+        let mut p = Profile::new(
+            "Export Me",
+            "1.21.4",
+            LoaderConfig {
+                kind: LoaderKind::Forge,
+                version: Some("1".into()),
+            },
+        );
         p.memory_mb = 6144;
         let original_id = p.id;
         let json = export_string(&p).unwrap();

@@ -38,18 +38,28 @@ impl ProfileManager {
     }
 
     pub fn get(&self, id: Uuid) -> Result<Profile> {
-        self.store.get(id)?.ok_or_else(|| ProfilesError::NotFound(id.to_string()))
+        self.store
+            .get(id)?
+            .ok_or_else(|| ProfilesError::NotFound(id.to_string()))
     }
 
     /// Update a profile. Locked profiles are rejected; unlock with
     /// [`Self::set_locked`] first.
     pub fn update(&self, profile: &Profile) -> Result<()> {
-        let existing = self.store.get(profile.id)?.ok_or_else(|| ProfilesError::NotFound(profile.id.to_string()))?;
+        let existing = self
+            .store
+            .get(profile.id)?
+            .ok_or_else(|| ProfilesError::NotFound(profile.id.to_string()))?;
         if existing.locked {
             return Err(ProfilesError::Locked(existing.name));
         }
         // Rename must not collide with a different profile.
-        if let Some(other) = self.store.list()?.into_iter().find(|p| p.id != profile.id && p.name == profile.name) {
+        if let Some(other) = self
+            .store
+            .list()?
+            .into_iter()
+            .find(|p| p.id != profile.id && p.name == profile.name)
+        {
             return Err(ProfilesError::DuplicateName(other.name));
         }
         Self::validate_name(&profile.name)?;
@@ -140,14 +150,19 @@ pub mod file_sync {
 
     /// Read the instance sync file (if present).
     pub fn read(instance_dir: &Path) -> Result<Option<SyncPayload>> {
-        Ok(vesper_core::sync::load(&instance_dir.join(vesper_core::sync::SYNC_FILE_NAME))?)
+        Ok(vesper_core::sync::load(
+            &instance_dir.join(vesper_core::sync::SYNC_FILE_NAME),
+        )?)
     }
 
     /// Write the launcher payload to the instance sync file.
     pub fn write(instance_dir: &Path, payload: &SyncPayload) -> Result<()> {
         let mut to_write = payload.clone();
         to_write.written_by = Writer::Launcher;
-        Ok(vesper_core::sync::save(&instance_dir.join(vesper_core::sync::SYNC_FILE_NAME), &to_write)?)
+        Ok(vesper_core::sync::save(
+            &instance_dir.join(vesper_core::sync::SYNC_FILE_NAME),
+            &to_write,
+        )?)
     }
 
     /// Reconcile disk with the launcher's stored settings:
@@ -164,7 +179,8 @@ pub mod file_sync {
         match on_disk.written_by {
             Writer::Mod => {
                 if on_disk.updated_at_instant()? > profile.client_settings.updated_at_instant()? {
-                    profile.client_settings = with_defaults(vesper_core::sync::merge(&profile.client_settings, &on_disk));
+                    profile.client_settings =
+                        with_defaults(vesper_core::sync::merge(&profile.client_settings, &on_disk));
                     profile.client_settings.written_by = Writer::Mod;
                     return Ok(Reconcile::IngestedMod);
                 }

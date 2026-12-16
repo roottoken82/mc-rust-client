@@ -3,8 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::os;
 use crate::error::{PlatformError, Result};
+use crate::os;
 
 /// How the data directory is chosen.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,7 +90,10 @@ fn exe_dir() -> Result<PathBuf> {
         path: "<current_exe>".to_string(),
         source,
     })?;
-    Ok(exe.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from(".")))
+    Ok(exe
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from(".")))
 }
 
 #[cfg(test)]
@@ -104,7 +107,10 @@ mod tests {
         let paths = Paths::resolve(DataDirMode::Portable, Some(root.clone())).unwrap();
         assert!(paths.data_dir.starts_with(&root));
         assert_eq!(paths.db_path, paths.data_dir.join("vesper.sqlite"));
-        assert_eq!(paths.instance_dir("profile-1"), paths.versions_dir.join("profile-1"));
+        assert_eq!(
+            paths.instance_dir("profile-1"),
+            paths.versions_dir.join("profile-1")
+        );
     }
 
     #[test]

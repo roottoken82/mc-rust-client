@@ -27,7 +27,8 @@ pub fn spawn_detached(cmd: &mut Command) -> Result<Child> {
 /// Spawn without detachment (used for short-lived helpers).
 pub fn spawn(cmd: &mut Command) -> Result<Child> {
     let name = format!("{cmd:?}");
-    cmd.spawn().map_err(|source| PlatformError::Spawn { cmd: name, source })
+    cmd.spawn()
+        .map_err(|source| PlatformError::Spawn { cmd: name, source })
 }
 
 /// Redirect a command's stdout/stderr to a log file (created/truncated).
@@ -36,9 +37,11 @@ pub fn redirect_to_log(cmd: &mut Command, log_path: &std::path::Path) -> Result<
         path: log_path.display().to_string(),
         source,
     })?;
-    cmd.stdout(Stdio::from(file.try_clone().map_err(|source| PlatformError::Io {
-        path: log_path.display().to_string(),
-        source,
+    cmd.stdout(Stdio::from(file.try_clone().map_err(|source| {
+        PlatformError::Io {
+            path: log_path.display().to_string(),
+            source,
+        }
     })?));
     cmd.stderr(Stdio::from(file));
     Ok(())
