@@ -450,12 +450,10 @@ dependencies = [
  "ring",
  "serde",
  "serde_json",
- "storage",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
  "url",
- "vesper_core",
 ]
 
 [[package]]
@@ -2365,7 +2363,6 @@ dependencies = [
  "chrono",
  "downloads",
  "futures",
- "minecraft",
  "reqwest",
  "serde",
  "serde_json",
@@ -4044,7 +4041,6 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "tracing",
  "uuid",
  "vesper_core",
 ]

@@ -7,7 +7,6 @@ license.workspace = true
 [dependencies]
 vesper_core = { workspace = true }
 downloads = { workspace = true }
-minecraft = { workspace = true }
 thiserror = { workspace = true }
 chrono = { workspace = true }
 serde = { workspace = true }
