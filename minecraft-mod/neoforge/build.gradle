@@ -1,0 +1,46 @@
+plugins {
+    id 'net.neoforged.moddev' version '2.0.150'
+}
+
+base {
+    archivesName = 'vesper-neoforge'
+}
+
+neoForge {
+    version = '21.1.268'
+
+    runs {
+        client {
+            client()
+        }
+    }
+
+    mods {
+        vesper {
+            sourceSet sourceSets.main
+        }
+    }
+}
+
+sourceSets {
+    main {
+        java { srcDir rootProject.file('mojmap-shared/src/main/java') }
+        resources { srcDir rootProject.file('mojmap-shared/src/main/resources') }
+    }
+}
+
+dependencies {
+    implementation project(':common')
+}
+
+// NeoFormRuntime extracts its binary-patch archive under the task work
+// directory. On WSL/9p mounts reading that archive from /mnt/* stalls the
+// bundled streaming decoder, so keep the intermediate work directory on the
+// local filesystem (system temp) instead of inside build/tmp.
+tasks.matching { it.name == 'createMinecraftArtifacts' }.configureEach {
+    workDirectory.set(file("${System.getProperty('java.io.tmpdir')}/vesper-neoforge-nfrt"))
+}
+
+jar {
+    from project(':common').sourceSets.main.output
+}

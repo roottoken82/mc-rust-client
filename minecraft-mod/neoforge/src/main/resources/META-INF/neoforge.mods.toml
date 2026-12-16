@@ -1,0 +1,25 @@
+modLoader="javafml"
+loaderVersion="[1,)"
+license="MIT"
+issueTrackerURL="https://example.invalid/vesper/issues"
+
+[[mods]]
+modId="vesper"
+version="${file.jarVersion}"
+displayName="Vesper Client"
+authors="Vesper"
+description="In-game mod menu, HUD and launcher-synced keybindings for Vesper."
+
+[[dependencies.vesper]]
+modId="neoforge"
+type="required"
+versionRange="[21.1,)"
+ordering="NONE"
+side="CLIENT"
+
+[[dependencies.vesper]]
+modId="minecraft"
+type="required"
+versionRange="[1.21.1,1.22)"
+ordering="NONE"
+side="CLIENT"

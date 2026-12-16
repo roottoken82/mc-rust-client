@@ -26,13 +26,16 @@ Legend: ✅ implemented + tested · 🟡 implemented, not yet verified end-to-en
 
 | Feature | Status |
 |---------|--------|
-| Mod menu (search/categories) | ✅ |
-| Feature enable/disable | ✅ |
-| HUD editor (drag/drop, scale, colors) | ✅ |
-| Keybindings (persistent) | ✅ |
-| Auto-save config | ✅ |
-| Main/pause menu integration | ✅ |
-| HUD elements (fps, ping, coords, cps, …) | 🔶 |
+| Sync contract mirror (common, model/merge/atomic IO/tests) | ✅ |
+| Mod menu (features, key rebinding, graphics, conflicts; opened by keybind) | 🟡 |
+| Feature enable/disable (zoom, cps, toggle sprint, fullbright) | ✅ |
+| HUD editor (drag/drop, scale, anchor, colors, background) | 🟡 |
+| Keybindings (persistent, launcher-synced) | ✅ |
+| Auto-save config + disk reconcile | ✅ |
+| Main/pause menu integration | ⬜ keybind-only entrypoint (no Mod Menu API integration) |
+| HUD elements (fps, ping, coords, cps, clock, memory, speed, direction, playtime) | 🟡 |
+| HUD elements (compass, keystrokes, modules, potions, armor, inventory preview, server, crosshair) | ⬜ explicit "not implemented" marker |
+| Fabric / Forge / NeoForge builds | ✅ build-verified (not launched in a real client) |
 | Settings profiles | 🔶 |
 | Presets + export/import | 🔶 |
 
@@ -42,4 +45,5 @@ Legend: ✅ implemented + tested · 🟡 implemented, not yet verified end-to-en
 
 ## Known limitations
 
-See `docs/development/limitations.md`.
+See `docs/development/limitations.md` and `minecraft-mod/README.md` (loader
+status table, runtime verification notes, and stubbed HUD ids).

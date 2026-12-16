@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "vesper",
+  "version": "${version}",
+  "name": "Vesper Client",
+  "description": "In-game mod menu, HUD editor and persistent launcher-synced keybindings for Vesper.",
+  "authors": ["Vesper"],
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["dev.vesper.fabric.VesperFabricClient"]
+  },
+  "mixins": [
+    {
+      "config": "vesper.mixins.json"
+    }
+  ],
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "~1.21.1",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}

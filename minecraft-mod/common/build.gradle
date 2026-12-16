@@ -1,0 +1,20 @@
+plugins {
+    id 'java-library'
+}
+
+dependencies {
+    // Minecraft 1.21.1 ships Gson 2.10.1 at runtime. Keep it compile-only
+    // here so loader adapters never force a conflicting Gson version.
+    compileOnly 'com.google.code.gson:gson:2.10.1'
+    testImplementation 'com.google.code.gson:gson:2.10.1'
+
+    testImplementation platform('org.junit:junit-bom:5.11.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+// The loader adapters consume `common` as a plain Java library jar; Gson is
+// supplied by Minecraft at runtime, so it is `compileOnly` there.
+jar {
+    archiveBaseName = 'vesper-common'
+}
