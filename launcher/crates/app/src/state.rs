@@ -1,0 +1,2052 @@
+//! Application state, persisted launcher preferences, shared async state and
+//! the background command worker.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicU64;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant, SystemTime};
+
+use auth::{Account, AuthManager, DeviceCodeResponse, FileTokenStore, PollResult, TokenStore};
+use chrono::{DateTime, Utc};
+use downloads::{Checksum, DownloadManager, DownloadProgress, DownloadRequest};
+use minecraft::VersionManifest;
+use modpacks::{ModConflict, ModrinthClient, ModrinthSearchResult, MrpackIndex};
+use platform::{DataDirMode, Paths};
+use profiles::{ProfileManager, bundle};
+use serde::{Deserialize, Serialize};
+use storage::settings::KEY_LAUNCHER;
+use storage::{Database, ProfileStore, SettingsStore};
+use thiserror::Error;
+use tokio::sync::mpsc;
+use tokio::task::AbortHandle;
+use uuid::Uuid;
+use vesper_core::model::{
+    Channel, JavaSource, LoaderConfig, LoaderKind, ModEntry, ModSource, Profile,
+};
+use vesper_core::sync::{ThemeSettings, Writer};
+
+use crate::launch;
+use crate::theme::Theme;
+
+/// Startup/open failures before the app can run.
+#[derive(Debug, Error)]
+pub enum AppError {
+    #[error("platform error: {0}")]
+    Platform(#[from] platform::PlatformError),
+    #[error("storage error: {0}")]
+    Storage(#[from] storage::StorageError),
+    #[error("profiles error: {0}")]
+    Profiles(#[from] profiles::ProfilesError),
+    #[error("downloads error: {0}")]
+    Downloads(#[from] downloads::DownloadError),
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("JSON error: {0}")]
+    Json(#[from] serde_json::Error),
+}
+
+/// Serialized form of the data-directory mode for launcher preferences.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum DataDirPref {
+    #[default]
+    Portable,
+    Standard,
+    Custom(String),
+}
+
+impl DataDirPref {
+    pub fn to_mode(&self) -> DataDirMode {
+        match self {
+            DataDirPref::Portable => DataDirMode::Portable,
+            DataDirPref::Standard => DataDirMode::Standard,
+            DataDirPref::Custom(path) => DataDirMode::Custom(PathBuf::from(path)),
+        }
+    }
+}
+
+/// Launcher-level preferences persisted in SQLite.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LauncherPrefs {
+    pub data_dir: DataDirPref,
+    pub default_memory_mb: u32,
+    pub default_java: JavaSource,
+    pub default_jvm_args: Vec<String>,
+}
+
+impl Default for LauncherPrefs {
+    fn default() -> Self {
+        Self {
+            data_dir: DataDirPref::Portable,
+            default_memory_mb: 4096,
+            default_java: JavaSource::Auto,
+            default_jvm_args: Vec::new(),
+        }
+    }
+}
+
+/// Menu pages reachable from the sidebar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Home,
+    Profiles,
+    Mods,
+    Modpacks,
+    Accounts,
+    Downloads,
+    Logs,
+    Settings,
+}
+
+impl Page {
+    pub const ALL: &'static [(Page, &'static str)] = &[
+        (Page::Home, "Home"),
+        (Page::Profiles, "Profiles"),
+        (Page::Mods, "Mods"),
+        (Page::Modpacks, "Modpacks"),
+        (Page::Accounts, "Accounts"),
+        (Page::Downloads, "Downloads"),
+        (Page::Logs, "Logs"),
+        (Page::Settings, "Settings"),
+    ];
+}
+
+/// Severity/type of a status banner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BannerKind {
+    Info,
+    Success,
+    Downloading,
+    Running,
+    Failed,
+}
+
+/// A dismissible status banner shown above the active page.
+#[derive(Debug, Clone)]
+pub struct Banner {
+    pub kind: BannerKind,
+    pub title: String,
+    pub detail: Option<String>,
+}
+
+/// One entry in the recent status log.
+#[derive(Debug, Clone)]
+pub struct StatusEntry {
+    pub at: DateTime<Utc>,
+    pub kind: BannerKind,
+    pub message: String,
+}
+
+/// State of a download job displayed on the downloads page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JobState {
+    Running,
+    Done,
+    Failed(String),
+    Canceled,
+}
+
+/// A UI-visible download job.
+#[derive(Clone)]
+pub struct DownloadJob {
+    pub id: u64,
+    pub label: String,
+    pub dest: PathBuf,
+    pub progress: DownloadProgress,
+    pub state: JobState,
+    pub abort: Option<AbortHandle>,
+}
+
+/// Summary of an inspected `.mrpack`.
+#[derive(Debug, Clone)]
+pub struct ModpackInfo {
+    pub archive: PathBuf,
+    pub name: String,
+    pub version_id: String,
+    pub game_version: String,
+    pub loader: String,
+    pub summary: Option<String>,
+    pub file_count: usize,
+    pub conflicts: Vec<ModConflict>,
+}
+
+/// Device-code sign-in progress.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AuthFlowStatus {
+    Pending,
+    Succeeded,
+    Expired,
+    Declined,
+    Failed(String),
+    Canceled,
+}
+
+/// In-flight device-code flow displayed on the accounts page.
+#[derive(Debug, Clone)]
+pub struct AuthFlowState {
+    pub device: DeviceCodeResponse,
+    pub status: AuthFlowStatus,
+    pub started: Instant,
+    pub message: Option<String>,
+    pub cancel_requested: bool,
+}
+
+/// State shared between the egui thread and background tokio tasks.
+#[derive(Clone, Default)]
+pub struct SharedState {
+    pub banner: Option<Banner>,
+    pub status_log: Vec<StatusEntry>,
+    pub download_jobs: Vec<DownloadJob>,
+    pub manifest: Option<VersionManifest>,
+    pub manifest_loading: bool,
+    pub manifest_error: Option<String>,
+    pub mod_results: Vec<ModrinthSearchResult>,
+    pub mod_loading: bool,
+    pub mod_error: Option<String>,
+    pub mod_install_busy: bool,
+    pub mod_install_slug: Option<String>,
+    pub mod_message: Option<String>,
+    pub modpack_inspecting: bool,
+    pub modpack_info: Option<ModpackInfo>,
+    pub modpack_error: Option<String>,
+    pub modpack_installing: bool,
+    pub modpack_message: Option<String>,
+    pub auth_starting: bool,
+    pub auth_cancel: bool,
+    pub auth_flow: Option<AuthFlowState>,
+    pub auth_error: Option<String>,
+    pub accounts_loading: bool,
+    pub accounts: Vec<Account>,
+    pub active_uuid: Option<String>,
+    pub accounts_error: Option<String>,
+    pub launch_running: bool,
+    pub profiles_dirty: bool,
+}
+
+impl SharedState {
+    pub fn set_banner(
+        &mut self,
+        kind: BannerKind,
+        title: impl Into<String>,
+        detail: Option<String>,
+    ) {
+        self.banner = Some(Banner {
+            kind,
+            title: title.into(),
+            detail,
+        });
+    }
+
+    pub fn push_status(&mut self, kind: BannerKind, message: impl Into<String>) {
+        self.status_log.push(StatusEntry {
+            at: Utc::now(),
+            kind,
+            message: message.into(),
+        });
+        if self.status_log.len() > 200 {
+            let drain = self.status_log.len() - 150;
+            self.status_log.drain(0..drain);
+        }
+    }
+}
+
+/// Commands sent from the UI thread to the async worker.
+#[derive(Clone)]
+pub enum AppCommand {
+    FetchManifest,
+    Launch {
+        profile_id: Uuid,
+    },
+    SearchMods {
+        query: String,
+    },
+    InstallMod {
+        profile_id: Uuid,
+        slug: String,
+    },
+    InspectModpack {
+        archive: PathBuf,
+        profile_id: Option<Uuid>,
+    },
+    InstallModpack {
+        archive: PathBuf,
+        profile_id: Uuid,
+    },
+    RefreshAccounts,
+    BeginDeviceCode,
+    SetActiveAccount {
+        uuid: String,
+    },
+    RemoveAccount {
+        uuid: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CommandKind {
+    FetchManifest,
+    Launch,
+    SearchMods,
+    InstallMod,
+    InspectModpack,
+    InstallModpack,
+    RefreshAccounts,
+    BeginDeviceCode,
+    SetActiveAccount,
+    RemoveAccount,
+}
+
+impl AppCommand {
+    fn kind(&self) -> CommandKind {
+        match self {
+            AppCommand::FetchManifest => CommandKind::FetchManifest,
+            AppCommand::Launch { .. } => CommandKind::Launch,
+            AppCommand::SearchMods { .. } => CommandKind::SearchMods,
+            AppCommand::InstallMod { .. } => CommandKind::InstallMod,
+            AppCommand::InspectModpack { .. } => CommandKind::InspectModpack,
+            AppCommand::InstallModpack { .. } => CommandKind::InstallModpack,
+            AppCommand::RefreshAccounts => CommandKind::RefreshAccounts,
+            AppCommand::BeginDeviceCode => CommandKind::BeginDeviceCode,
+            AppCommand::SetActiveAccount { .. } => CommandKind::SetActiveAccount,
+            AppCommand::RemoveAccount { .. } => CommandKind::RemoveAccount,
+        }
+    }
+}
+
+/// Live backend handles shared with the command worker.
+pub struct Backend {
+    pub paths: Paths,
+    pub profiles: Arc<ProfileManager>,
+    pub settings: SettingsStore,
+    pub auth: Arc<AuthManager>,
+    pub token_store: Arc<FileTokenStore>,
+    pub downloader: DownloadManager,
+}
+
+/// Cloneable snapshot of backend handles captured per command.
+#[derive(Clone)]
+pub struct BackendHandle {
+    pub paths: Paths,
+    pub profiles: Arc<ProfileManager>,
+    pub auth: Arc<AuthManager>,
+    pub token_store: Arc<FileTokenStore>,
+    pub downloader: DownloadManager,
+}
+
+impl Backend {
+    fn open(paths: Paths, downloader: DownloadManager) -> Result<Self, AppError> {
+        paths.ensure()?;
+        let profiles_db = Database::open(&paths.db_path)?;
+        let settings_db = Database::open(&paths.db_path)?;
+        let profiles = Arc::new(ProfileManager::new(ProfileStore::new(profiles_db)));
+        let settings = SettingsStore::new(settings_db);
+        let token_store = Arc::new(FileTokenStore::new(paths.data_dir.join("accounts.enc")));
+        let auth = Arc::new(AuthManager::new(
+            downloader.client().clone(),
+            token_store.clone(),
+            None,
+        ));
+        Ok(Self {
+            paths,
+            profiles,
+            settings,
+            auth,
+            token_store,
+            downloader,
+        })
+    }
+
+    pub fn handle(&self) -> BackendHandle {
+        BackendHandle {
+            paths: self.paths.clone(),
+            profiles: Arc::clone(&self.profiles),
+            auth: Arc::clone(&self.auth),
+            token_store: Arc::clone(&self.token_store),
+            downloader: self.downloader.clone(),
+        }
+    }
+}
+
+fn lock_backend(backend: &Arc<Mutex<Backend>>) -> MutexGuard<'_, Backend> {
+    backend
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+pub fn lock_shared(shared: &Arc<Mutex<SharedState>>) -> MutexGuard<'_, SharedState> {
+    shared
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Form backing profile creation and editing.
+#[derive(Debug, Clone)]
+pub struct ProfileForm {
+    pub name: String,
+    pub game_version: String,
+    pub channel: Channel,
+    pub loader_kind: LoaderKind,
+    pub loader_version: String,
+    pub java_kind: JavaKind,
+    pub java_major: u32,
+    pub java_executable: String,
+    pub memory_mb: u32,
+    pub jvm_args: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JavaKind {
+    Auto,
+    Managed,
+    Manual,
+}
+
+impl ProfileForm {
+    pub fn from_profile(profile: &Profile) -> Self {
+        let (java_kind, java_major, java_executable) = match &profile.java {
+            JavaSource::Auto => (JavaKind::Auto, 21, String::new()),
+            JavaSource::Managed { major } => (JavaKind::Managed, *major, String::new()),
+            JavaSource::Manual { executable } => (JavaKind::Manual, 21, executable.clone()),
+        };
+        Self {
+            name: profile.name.clone(),
+            game_version: profile.game_version.clone(),
+            channel: profile.channel,
+            loader_kind: profile.loader.kind,
+            loader_version: profile.loader.version.clone().unwrap_or_default(),
+            java_kind,
+            java_major,
+            java_executable,
+            memory_mb: profile.memory_mb,
+            jvm_args: profile.jvm_args.join("\n"),
+        }
+    }
+
+    pub fn new_default(prefs: &LauncherPrefs) -> Self {
+        let (java_kind, java_major, java_executable) = match &prefs.default_java {
+            JavaSource::Auto => (JavaKind::Auto, 21, String::new()),
+            JavaSource::Managed { major } => (JavaKind::Managed, *major, String::new()),
+            JavaSource::Manual { executable } => (JavaKind::Manual, 21, executable.clone()),
+        };
+        Self {
+            name: "New Profile".to_string(),
+            game_version: String::new(),
+            channel: Channel::Release,
+            loader_kind: LoaderKind::Vanilla,
+            loader_version: String::new(),
+            java_kind,
+            java_major,
+            java_executable,
+            memory_mb: prefs.default_memory_mb.max(256),
+            jvm_args: prefs.default_jvm_args.join("\n"),
+        }
+    }
+
+    pub fn apply_to(&self, profile: &mut Profile) {
+        profile.name = self.name.trim().to_string();
+        profile.game_version = self.game_version.trim().to_string();
+        profile.channel = self.channel;
+        let loader_version = self.loader_version.trim();
+        profile.loader = LoaderConfig {
+            kind: self.loader_kind,
+            version: if self.loader_kind == LoaderKind::Vanilla || loader_version.is_empty() {
+                None
+            } else {
+                Some(loader_version.to_string())
+            },
+        };
+        profile.java = match self.java_kind {
+            JavaKind::Auto => JavaSource::Auto,
+            JavaKind::Managed => JavaSource::Managed {
+                major: self.java_major.max(1),
+            },
+            JavaKind::Manual => JavaSource::Manual {
+                executable: self.java_executable.trim().to_string(),
+            },
+        };
+        profile.memory_mb = self.memory_mb.max(256);
+        profile.jvm_args = self
+            .jvm_args
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_string)
+            .collect();
+    }
+}
+
+/// Form backing the home page version/loader selector.
+#[derive(Debug, Clone)]
+pub struct HomeForm {
+    pub game_version: String,
+    pub loader_kind: LoaderKind,
+    pub loader_version: String,
+}
+
+impl HomeForm {
+    fn from_profile(profile: &Profile) -> Self {
+        Self {
+            game_version: profile.game_version.clone(),
+            loader_kind: profile.loader.kind,
+            loader_version: profile.loader.version.clone().unwrap_or_default(),
+        }
+    }
+}
+
+/// A `.mrpack` file found in the local modpack library.
+#[derive(Debug, Clone)]
+pub struct LocalModpack {
+    pub name: String,
+    pub path: PathBuf,
+    pub bytes: u64,
+}
+
+/// Mutable egui-side application state.
+pub struct AppState {
+    pub theme: Theme,
+    backend: Arc<Mutex<Backend>>,
+    pub paths: Paths,
+    pub prefs: LauncherPrefs,
+    pub profiles: Vec<Profile>,
+    pub selected_profile: Option<Uuid>,
+    pub active_page: Page,
+
+    pub banner: Option<Banner>,
+    pub status_log: Vec<StatusEntry>,
+    pub download_jobs: Vec<DownloadJob>,
+    pub manifest: Option<VersionManifest>,
+    pub manifest_loading: bool,
+    pub manifest_error: Option<String>,
+    pub mod_results: Vec<ModrinthSearchResult>,
+    pub mod_loading: bool,
+    pub mod_error: Option<String>,
+    pub mod_install_busy: bool,
+    pub mod_install_slug: Option<String>,
+    pub mod_message: Option<String>,
+    pub modpack_inspecting: bool,
+    pub modpack_info: Option<ModpackInfo>,
+    pub modpack_error: Option<String>,
+    pub modpack_installing: bool,
+    pub modpack_message: Option<String>,
+    pub auth_starting: bool,
+    pub auth_flow: Option<AuthFlowState>,
+    pub auth_error: Option<String>,
+    pub accounts_loading: bool,
+    pub accounts: Vec<Account>,
+    pub active_uuid: Option<String>,
+    pub accounts_error: Option<String>,
+    pub launch_running: bool,
+
+    pub profile_create: ProfileForm,
+    pub profile_edit: ProfileForm,
+    pub edit_loaded_for: Option<Uuid>,
+    pub duplicate_name: String,
+    pub delete_confirm: Option<Uuid>,
+    pub import_path: String,
+    pub export_path: String,
+    pub home_form: HomeForm,
+    pub home_loaded_for: Option<Uuid>,
+    pub home_show_snapshots: bool,
+    pub mods_query: String,
+    pub modpack_path: String,
+    pub local_modpacks: Vec<LocalModpack>,
+    pub settings_data_dir: DataDirPref,
+    pub settings_custom_dir: String,
+    pub settings_default_memory: u32,
+    pub settings_default_java: JavaSource,
+    pub settings_default_jvm_args: String,
+    pub client_theme: ThemeSettings,
+    pub client_theme_loaded_for: Option<Uuid>,
+    pub logs_content: String,
+    pub logs_error: Option<String>,
+    pub logs_modified: Option<SystemTime>,
+    pub logs_loaded_for: Option<PathBuf>,
+    pub logs_auto_refresh: bool,
+
+    shared: Arc<Mutex<SharedState>>,
+    cmd_tx: mpsc::UnboundedSender<AppCommand>,
+}
+
+impl AppState {
+    /// Open the data directory, database, profile manager, auth and worker.
+    pub fn new(runtime: &tokio::runtime::Handle, ctx: &egui::Context) -> Result<Self, AppError> {
+        let downloader = DownloadManager::new()?;
+
+        let bootstrap_paths = Paths::resolve(DataDirMode::Portable, None)?;
+        let bootstrap_db = Database::open(&bootstrap_paths.db_path)?;
+        let bootstrap_settings = SettingsStore::new(bootstrap_db);
+        let prefs: LauncherPrefs = bootstrap_settings
+            .get_json(KEY_LAUNCHER)?
+            .unwrap_or_default();
+
+        let mode = prefs.data_dir.to_mode();
+        let active_paths = if mode == DataDirMode::Portable {
+            bootstrap_paths.clone()
+        } else {
+            Paths::resolve(mode, None)?
+        };
+        let backend = Backend::open(active_paths.clone(), downloader)?;
+        backend.settings.set_json(KEY_LAUNCHER, &prefs)?;
+        let backend = Arc::new(Mutex::new(backend));
+
+        let profiles = {
+            let guard = lock_backend(&backend);
+            guard.profiles.list().map_err(AppError::Profiles)?
+        };
+        let selected_profile = profiles.first().map(|p| p.id);
+
+        let shared = Arc::new(Mutex::new(SharedState::default()));
+        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let next_job_id = Arc::new(AtomicU64::new(1));
+        spawn_worker(
+            runtime,
+            cmd_rx,
+            Arc::clone(&backend),
+            Arc::clone(&shared),
+            Arc::clone(&next_job_id),
+            ctx.clone(),
+        );
+        {
+            let mut state = lock_shared(&shared);
+            state.manifest_loading = true;
+            state.accounts_loading = true;
+        }
+        let _ = cmd_tx.send(AppCommand::FetchManifest);
+        let _ = cmd_tx.send(AppCommand::RefreshAccounts);
+
+        let profile_create = ProfileForm::new_default(&prefs);
+        let profile_edit = selected_profile
+            .and_then(|id| profiles.iter().find(|p| p.id == id))
+            .map(ProfileForm::from_profile)
+            .unwrap_or_else(|| ProfileForm::new_default(&prefs));
+        let home_form = selected_profile
+            .and_then(|id| profiles.iter().find(|p| p.id == id))
+            .map(HomeForm::from_profile)
+            .unwrap_or(HomeForm {
+                game_version: String::new(),
+                loader_kind: LoaderKind::Vanilla,
+                loader_version: String::new(),
+            });
+        let client_theme = selected_profile
+            .and_then(|id| profiles.iter().find(|p| p.id == id))
+            .map(|p| p.client_settings.theme.clone())
+            .unwrap_or_default();
+        let custom_dir = match &prefs.data_dir {
+            DataDirPref::Custom(path) => path.clone(),
+            _ => String::new(),
+        };
+        let mut app = Self {
+            theme: Theme::new(),
+            backend,
+            paths: active_paths,
+            settings_data_dir: prefs.data_dir.clone(),
+            settings_custom_dir: custom_dir,
+            settings_default_memory: prefs.default_memory_mb,
+            settings_default_java: prefs.default_java.clone(),
+            settings_default_jvm_args: prefs.default_jvm_args.join("\n"),
+            profile_create,
+            profile_edit,
+            edit_loaded_for: selected_profile,
+            duplicate_name: selected_profile
+                .and_then(|id| profiles.iter().find(|p| p.id == id))
+                .map(|p| format!("{} Copy", p.name))
+                .unwrap_or_default(),
+            delete_confirm: None,
+            import_path: String::new(),
+            export_path: String::new(),
+            home_form,
+            home_loaded_for: selected_profile,
+            client_theme,
+            client_theme_loaded_for: selected_profile,
+            prefs,
+            active_page: Page::Home,
+            profiles,
+            selected_profile,
+            banner: None,
+            status_log: Vec::new(),
+            download_jobs: Vec::new(),
+            manifest: None,
+            manifest_loading: true,
+            manifest_error: None,
+            mod_results: Vec::new(),
+            mod_loading: false,
+            mod_error: None,
+            mod_install_busy: false,
+            mod_install_slug: None,
+            mod_message: None,
+            modpack_inspecting: false,
+            modpack_info: None,
+            modpack_error: None,
+            modpack_installing: false,
+            modpack_message: None,
+            auth_starting: false,
+            auth_flow: None,
+            auth_error: None,
+            accounts_loading: true,
+            accounts: Vec::new(),
+            active_uuid: None,
+            accounts_error: None,
+            launch_running: false,
+            home_show_snapshots: false,
+            mods_query: String::new(),
+            modpack_path: String::new(),
+            local_modpacks: Vec::new(),
+            logs_content: String::new(),
+            logs_error: None,
+            logs_modified: None,
+            logs_loaded_for: None,
+            logs_auto_refresh: true,
+            shared,
+            cmd_tx,
+        };
+        app.scan_local_modpacks();
+        Ok(app)
+    }
+
+    /// Pull async results into the egui-side state once per frame.
+    pub fn poll_shared(&mut self) {
+        let (snapshot, dirty) = {
+            let mut guard = lock_shared(&self.shared);
+            let snapshot = guard.clone();
+            let dirty = std::mem::take(&mut guard.profiles_dirty);
+            (snapshot, dirty)
+        };
+        self.banner = snapshot.banner;
+        self.status_log = snapshot.status_log;
+        self.download_jobs = snapshot.download_jobs;
+        self.manifest = snapshot.manifest;
+        self.manifest_loading = snapshot.manifest_loading;
+        self.manifest_error = snapshot.manifest_error;
+        self.mod_results = snapshot.mod_results;
+        self.mod_loading = snapshot.mod_loading;
+        self.mod_error = snapshot.mod_error;
+        self.mod_install_busy = snapshot.mod_install_busy;
+        self.mod_install_slug = snapshot.mod_install_slug;
+        self.mod_message = snapshot.mod_message;
+        self.modpack_inspecting = snapshot.modpack_inspecting;
+        self.modpack_info = snapshot.modpack_info;
+        self.modpack_error = snapshot.modpack_error;
+        self.modpack_installing = snapshot.modpack_installing;
+        self.modpack_message = snapshot.modpack_message;
+        self.auth_starting = snapshot.auth_starting;
+        self.auth_flow = snapshot.auth_flow;
+        self.auth_error = snapshot.auth_error;
+        self.accounts_loading = snapshot.accounts_loading;
+        self.accounts = snapshot.accounts;
+        self.active_uuid = snapshot.active_uuid;
+        self.accounts_error = snapshot.accounts_error;
+        self.launch_running = snapshot.launch_running;
+
+        if dirty && let Err(err) = self.reload_profiles() {
+            self.notify_error("Failed to reload profiles", err);
+        }
+        self.sync_forms();
+    }
+
+    fn sync_forms(&mut self) {
+        let selected = self
+            .selected_profile
+            .and_then(|id| self.profiles.iter().find(|p| p.id == id))
+            .cloned();
+        match &selected {
+            Some(profile) => {
+                if self.edit_loaded_for != Some(profile.id) {
+                    self.profile_edit = ProfileForm::from_profile(profile);
+                    self.edit_loaded_for = Some(profile.id);
+                    self.duplicate_name = format!("{} Copy", profile.name);
+                    self.delete_confirm = None;
+                }
+                if self.home_loaded_for != Some(profile.id) {
+                    self.home_form = HomeForm::from_profile(profile);
+                    self.home_loaded_for = Some(profile.id);
+                }
+                if self.client_theme_loaded_for != Some(profile.id) {
+                    self.client_theme = profile.client_settings.theme.clone();
+                    self.client_theme_loaded_for = Some(profile.id);
+                }
+            }
+            None => {
+                if self.edit_loaded_for.is_some() {
+                    self.edit_loaded_for = None;
+                    self.home_loaded_for = None;
+                    self.client_theme_loaded_for = None;
+                }
+            }
+        }
+        if self.profile_create.game_version.trim().is_empty()
+            && let Some(manifest) = &self.manifest
+        {
+            if let Some(latest) = manifest.by_channel(Channel::Release).first() {
+                self.profile_create.game_version = latest.id.clone();
+                self.profile_create.channel = Channel::Release;
+            } else if let Some(latest) = manifest.versions.first() {
+                self.profile_create.game_version = latest.id.clone();
+                self.profile_create.channel = latest.channel();
+            }
+        }
+    }
+
+    pub fn selected_profile(&self) -> Option<&Profile> {
+        self.selected_profile
+            .and_then(|id| self.profiles.iter().find(|p| p.id == id))
+    }
+
+    pub fn selected_profile_clone(&self) -> Option<Profile> {
+        self.selected_profile().cloned()
+    }
+
+    pub fn select_profile(&mut self, id: Option<Uuid>) {
+        if self.selected_profile != id {
+            self.selected_profile = id;
+            self.edit_loaded_for = None;
+            self.home_loaded_for = None;
+            self.client_theme_loaded_for = None;
+            self.delete_confirm = None;
+        }
+        self.sync_forms();
+    }
+
+    fn backend_handle(&self) -> Result<BackendHandle, String> {
+        let guard = lock_backend(&self.backend);
+        Ok(guard.handle())
+    }
+
+    pub fn reload_profiles(&mut self) -> Result<(), String> {
+        let handle = self.backend_handle()?;
+        let profiles = handle.profiles.list().map_err(|e| e.to_string())?;
+        self.profiles = profiles;
+        if let Some(selected) = self.selected_profile {
+            if !self.profiles.iter().any(|p| p.id == selected) {
+                self.selected_profile = self.profiles.first().map(|p| p.id);
+                self.edit_loaded_for = None;
+                self.home_loaded_for = None;
+                self.client_theme_loaded_for = None;
+            }
+        } else if let Some(first) = self.profiles.first() {
+            self.selected_profile = Some(first.id);
+        }
+        Ok(())
+    }
+
+    /// Register a banner and append the same message to the recent log.
+    pub fn report(&mut self, kind: BannerKind, title: impl Into<String>, detail: Option<String>) {
+        let title = title.into();
+        let banner = Banner {
+            kind,
+            title: title.clone(),
+            detail: detail.clone(),
+        };
+        self.banner = Some(banner.clone());
+        let message = match &detail {
+            Some(detail) if !detail.is_empty() => format!("{title}: {detail}"),
+            _ => title,
+        };
+        let mut shared = lock_shared(&self.shared);
+        shared.banner = Some(banner);
+        shared.push_status(kind, message);
+    }
+
+    pub fn notify_error(&mut self, title: impl Into<String>, detail: impl Into<String>) {
+        self.report(BannerKind::Failed, title, Some(detail.into()));
+    }
+
+    pub fn notify_success(&mut self, title: impl Into<String>, detail: Option<String>) {
+        self.report(BannerKind::Success, title, detail);
+    }
+
+    pub fn dismiss_banner(&mut self) {
+        self.banner = None;
+        lock_shared(&self.shared).banner = None;
+    }
+
+    pub fn cancel_auth(&mut self) {
+        let mut shared = lock_shared(&self.shared);
+        shared.auth_cancel = true;
+        if let Some(flow) = shared.auth_flow.as_mut() {
+            flow.cancel_requested = true;
+        }
+    }
+
+    pub fn dismiss_auth(&mut self) {
+        let mut shared = lock_shared(&self.shared);
+        shared.auth_flow = None;
+        shared.auth_error = None;
+        shared.auth_cancel = false;
+    }
+
+    pub fn cancel_job(&mut self, id: u64) {
+        let mut shared = lock_shared(&self.shared);
+        if let Some(job) = shared.download_jobs.iter_mut().find(|j| j.id == id)
+            && matches!(job.state, JobState::Running)
+        {
+            if let Some(abort) = &job.abort {
+                abort.abort();
+            }
+            job.abort = None;
+            job.state = JobState::Canceled;
+        }
+    }
+
+    pub fn clear_finished_jobs(&mut self) {
+        let mut shared = lock_shared(&self.shared);
+        shared
+            .download_jobs
+            .retain(|job| matches!(job.state, JobState::Running));
+    }
+
+    pub fn send(&mut self, command: AppCommand) -> bool {
+        if self.cmd_tx.send(command).is_err() {
+            self.notify_error("Background worker unavailable", "command channel closed");
+            false
+        } else {
+            true
+        }
+    }
+
+    pub fn has_active_work(&self) -> bool {
+        let auth_pending = self
+            .auth_flow
+            .as_ref()
+            .is_some_and(|flow| flow.status == AuthFlowStatus::Pending);
+        self.manifest_loading
+            || self.mod_loading
+            || self.mod_install_busy
+            || self.modpack_inspecting
+            || self.modpack_installing
+            || self.auth_starting
+            || auth_pending
+            || self.accounts_loading
+            || self.launch_running
+            || self
+                .download_jobs
+                .iter()
+                .any(|job| matches!(job.state, JobState::Running))
+    }
+
+    pub fn request_manifest(&mut self) {
+        self.manifest_loading = true;
+        self.manifest_error = None;
+        {
+            let mut shared = lock_shared(&self.shared);
+            shared.manifest_loading = true;
+            shared.manifest_error = None;
+        }
+        self.send(AppCommand::FetchManifest);
+    }
+
+    pub fn request_accounts_refresh(&mut self) {
+        self.accounts_loading = true;
+        self.accounts_error = None;
+        {
+            let mut shared = lock_shared(&self.shared);
+            shared.accounts_loading = true;
+            shared.accounts_error = None;
+        }
+        self.send(AppCommand::RefreshAccounts);
+    }
+
+    /// Persist launcher preferences to both the active and portable stores.
+    fn persist_prefs(&self, prefs: &LauncherPrefs) -> Result<(), String> {
+        let paths = {
+            let guard = lock_backend(&self.backend);
+            guard
+                .settings
+                .set_json(KEY_LAUNCHER, prefs)
+                .map_err(|e| e.to_string())?;
+            guard.paths.clone()
+        };
+        if let Ok(portable) = Paths::resolve(DataDirMode::Portable, None)
+            && portable != paths
+        {
+            let db = Database::open(&portable.db_path).map_err(|e| e.to_string())?;
+            let settings = SettingsStore::new(db);
+            settings
+                .set_json(KEY_LAUNCHER, prefs)
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    pub fn save_prefs(&mut self, prefs: LauncherPrefs) -> Result<(), String> {
+        self.persist_prefs(&prefs)?;
+        self.prefs = prefs;
+        Ok(())
+    }
+
+    /// Switch the active data directory, reopening the database and handles.
+    pub fn switch_data_dir(&mut self, pref: DataDirPref) -> Result<(), String> {
+        let mode = pref.to_mode();
+        let paths = Paths::resolve(mode, None).map_err(|e| e.to_string())?;
+        let downloader = self.backend_handle()?.downloader;
+        let new_backend = Backend::open(paths.clone(), downloader).map_err(|e| e.to_string())?;
+
+        let mut prefs = self.prefs.clone();
+        prefs.data_dir = pref.clone();
+        new_backend
+            .settings
+            .set_json(KEY_LAUNCHER, &prefs)
+            .map_err(|e| e.to_string())?;
+        if let Ok(portable) = Paths::resolve(DataDirMode::Portable, None)
+            && portable != paths
+        {
+            let db = Database::open(&portable.db_path).map_err(|e| e.to_string())?;
+            let settings = SettingsStore::new(db);
+            settings
+                .set_json(KEY_LAUNCHER, &prefs)
+                .map_err(|e| e.to_string())?;
+        }
+        let profiles = new_backend.profiles.list().map_err(|e| e.to_string())?;
+        {
+            let mut guard = lock_backend(&self.backend);
+            *guard = new_backend;
+        }
+        self.paths = paths;
+        self.prefs = prefs.clone();
+        self.profiles = profiles;
+        self.selected_profile = self.profiles.first().map(|p| p.id);
+        self.edit_loaded_for = None;
+        self.home_loaded_for = None;
+        self.client_theme_loaded_for = None;
+        self.delete_confirm = None;
+        self.local_modpacks.clear();
+        self.logs_content.clear();
+        self.logs_loaded_for = None;
+        self.logs_modified = None;
+        self.accounts.clear();
+        self.active_uuid = None;
+        self.accounts_error = None;
+        {
+            let mut shared = lock_shared(&self.shared);
+            shared.profiles_dirty = false;
+            shared.accounts.clear();
+            shared.active_uuid = None;
+            shared.accounts_error = None;
+            shared.accounts_loading = true;
+        }
+        self.settings_data_dir = pref.clone();
+        if let DataDirPref::Custom(path) = &pref {
+            self.settings_custom_dir = path.clone();
+        }
+        self.settings_default_memory = prefs.default_memory_mb;
+        self.settings_default_java = prefs.default_java.clone();
+        self.settings_default_jvm_args = prefs.default_jvm_args.join("\n");
+        self.scan_local_modpacks();
+        self.send(AppCommand::RefreshAccounts);
+        let data_dir = self.paths.data_dir.display().to_string();
+        self.notify_success("Data directory changed", Some(data_dir));
+        Ok(())
+    }
+
+    pub fn reset_profile_create_form(&mut self) {
+        self.profile_create = ProfileForm::new_default(&self.prefs);
+        if let Some(manifest) = &self.manifest
+            && let Some(latest) = manifest.by_channel(Channel::Release).first()
+        {
+            self.profile_create.game_version = latest.id.clone();
+            self.profile_create.channel = Channel::Release;
+        }
+    }
+
+    pub fn scan_local_modpacks(&mut self) {
+        let dir = self.paths.data_dir.join("modpacks");
+        let mut found = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|ext| ext.to_str()) != Some("mrpack") {
+                    continue;
+                }
+                let name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("modpack.mrpack")
+                    .to_string();
+                let bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                found.push(LocalModpack { name, path, bytes });
+            }
+        }
+        found.sort_by(|a, b| a.name.cmp(&b.name));
+        self.local_modpacks = found;
+    }
+
+    pub fn refresh_logs(&mut self, force: bool) {
+        const MAX_TAIL_BYTES: u64 = 64 * 1024;
+        let path = self.paths.logs_dir.join("latest.log");
+        if self.logs_loaded_for.as_ref() != Some(&path) {
+            self.logs_content.clear();
+            self.logs_modified = None;
+            self.logs_error = None;
+        }
+        let metadata = match std::fs::metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                self.logs_loaded_for = Some(path);
+                self.logs_modified = None;
+                self.logs_content.clear();
+                self.logs_error = None;
+                return;
+            }
+            Err(err) => {
+                self.logs_error = Some(format!("read log metadata {}: {err}", path.display()));
+                self.logs_loaded_for = Some(path);
+                return;
+            }
+        };
+        let modified = metadata.modified().ok();
+        let unchanged = !force
+            && self.logs_loaded_for.as_ref() == Some(&path)
+            && self.logs_modified == modified
+            && self.logs_error.is_none();
+        if unchanged {
+            return;
+        }
+        self.logs_loaded_for = Some(path.clone());
+        self.logs_modified = modified;
+        match read_file_tail(&path, MAX_TAIL_BYTES) {
+            Ok(text) => {
+                self.logs_content = text;
+                self.logs_error = None;
+            }
+            Err(err) => {
+                self.logs_error = Some(format!("read {}: {err}", path.display()));
+            }
+        }
+    }
+
+    // ----- profile operations -------------------------------------------------
+
+    pub fn create_profile_from_form(&mut self, form: &ProfileForm) -> Result<Uuid, String> {
+        if form.name.trim().is_empty() {
+            return Err("profile name is required".into());
+        }
+        if form.game_version.trim().is_empty() {
+            return Err("game version is required".into());
+        }
+        let handle = self.backend_handle()?;
+        let loader = LoaderConfig {
+            kind: form.loader_kind,
+            version: if form.loader_kind == LoaderKind::Vanilla
+                || form.loader_version.trim().is_empty()
+            {
+                None
+            } else {
+                Some(form.loader_version.trim().to_string())
+            },
+        };
+        let created = handle
+            .profiles
+            .create(&form.name, &form.game_version, loader)
+            .map_err(|e| e.to_string())?;
+        let mut profile = created.clone();
+        form.apply_to(&mut profile);
+        handle
+            .profiles
+            .update(&profile)
+            .map_err(|e| e.to_string())?;
+        self.reload_profiles()?;
+        self.select_profile(Some(profile.id));
+        Ok(profile.id)
+    }
+
+    pub fn update_selected_from_form(&mut self, form: &ProfileForm) -> Result<(), String> {
+        let id = self
+            .selected_profile
+            .ok_or_else(|| "select a profile first".to_string())?;
+        let handle = self.backend_handle()?;
+        let mut profile = handle.profiles.get(id).map_err(|e| e.to_string())?;
+        if profile.locked {
+            return Err(format!(
+                "profile `{}` is locked — unlock it to edit",
+                profile.name
+            ));
+        }
+        if form.name.trim().is_empty() {
+            return Err("profile name is required".into());
+        }
+        if form.game_version.trim().is_empty() {
+            return Err("game version is required".into());
+        }
+        form.apply_to(&mut profile);
+        handle
+            .profiles
+            .update(&profile)
+            .map_err(|e| e.to_string())?;
+        self.reload_profiles()?;
+        self.edit_loaded_for = None;
+        self.home_loaded_for = None;
+        self.sync_forms();
+        Ok(())
+    }
+
+    pub fn set_profile_locked(&mut self, id: Uuid, locked: bool) -> Result<(), String> {
+        let handle = self.backend_handle()?;
+        handle
+            .profiles
+            .set_locked(id, locked)
+            .map_err(|e| e.to_string())?;
+        self.reload_profiles()?;
+        if self.selected_profile == Some(id) {
+            self.edit_loaded_for = None;
+            self.home_loaded_for = None;
+            self.sync_forms();
+        }
+        Ok(())
+    }
+
+    pub fn duplicate_profile(&mut self, id: Uuid, new_name: &str) -> Result<Uuid, String> {
+        if new_name.trim().is_empty() {
+            return Err("duplicate name is required".into());
+        }
+        let handle = self.backend_handle()?;
+        let copy = handle
+            .profiles
+            .duplicate(id, new_name)
+            .map_err(|e| e.to_string())?;
+        self.reload_profiles()?;
+        self.select_profile(Some(copy.id));
+        Ok(copy.id)
+    }
+
+    pub fn delete_profile(&mut self, id: Uuid) -> Result<(), String> {
+        let handle = self.backend_handle()?;
+        handle.profiles.delete(id).map_err(|e| e.to_string())?;
+        self.reload_profiles()?;
+        self.delete_confirm = None;
+        self.edit_loaded_for = None;
+        self.home_loaded_for = None;
+        self.client_theme_loaded_for = None;
+        self.sync_forms();
+        Ok(())
+    }
+
+    pub fn import_profile_from(&mut self, path: &str) -> Result<Uuid, String> {
+        let path = path.trim();
+        if path.is_empty() {
+            return Err("enter a profile bundle path".into());
+        }
+        let imported = bundle::import_from_file(Path::new(path)).map_err(|e| e.to_string())?;
+        let handle = self.backend_handle()?;
+        let created = handle
+            .profiles
+            .create(
+                &imported.name,
+                &imported.game_version,
+                imported.loader.clone(),
+            )
+            .map_err(|e| e.to_string())?;
+        let mut profile = imported;
+        profile.id = created.id;
+        profile.instance_dir = created.instance_dir;
+        profile.created_at = created.created_at;
+        profile.locked = false;
+        handle
+            .profiles
+            .update(&profile)
+            .map_err(|e| e.to_string())?;
+        self.reload_profiles()?;
+        self.select_profile(Some(profile.id));
+        Ok(profile.id)
+    }
+
+    pub fn export_profile_to(&self, id: Uuid, path: &str) -> Result<(), String> {
+        let path = path.trim();
+        if path.is_empty() {
+            return Err("enter an export file path".into());
+        }
+        let profile = self
+            .profiles
+            .iter()
+            .find(|p| p.id == id)
+            .cloned()
+            .ok_or_else(|| "select a profile to export".to_string())?;
+        bundle::export_to_file(&profile, Path::new(path)).map_err(|e| e.to_string())
+    }
+
+    pub fn apply_home_changes(&mut self) -> Result<(), String> {
+        let id = self
+            .selected_profile
+            .ok_or_else(|| "select a profile first".to_string())?;
+        let handle = self.backend_handle()?;
+        let mut profile = handle.profiles.get(id).map_err(|e| e.to_string())?;
+        if profile.locked {
+            return Err(format!(
+                "profile `{}` is locked — unlock it to edit",
+                profile.name
+            ));
+        }
+        let version = self.home_form.game_version.trim();
+        if version.is_empty() {
+            return Err("game version is required".into());
+        }
+        profile.game_version = version.to_string();
+        if let Some(manifest) = &self.manifest
+            && let Some(found) = manifest.find(version)
+        {
+            profile.channel = found.channel();
+        }
+        let loader_version = self.home_form.loader_version.trim();
+        profile.loader = LoaderConfig {
+            kind: self.home_form.loader_kind,
+            version: if self.home_form.loader_kind == LoaderKind::Vanilla
+                || loader_version.is_empty()
+            {
+                None
+            } else {
+                Some(loader_version.to_string())
+            },
+        };
+        handle
+            .profiles
+            .update(&profile)
+            .map_err(|e| e.to_string())?;
+        self.reload_profiles()?;
+        self.home_loaded_for = None;
+        self.edit_loaded_for = None;
+        self.sync_forms();
+        Ok(())
+    }
+
+    pub fn save_client_theme(&mut self, theme: &ThemeSettings) -> Result<(), String> {
+        let id = self
+            .selected_profile
+            .ok_or_else(|| "select a profile first".to_string())?;
+        let handle = self.backend_handle()?;
+        let profile = handle.profiles.get(id).map_err(|e| e.to_string())?;
+        if profile.locked {
+            return Err(format!(
+                "profile `{}` is locked — unlock it to edit",
+                profile.name
+            ));
+        }
+        let mut payload = profile.client_settings.clone();
+        payload.theme = theme.clone();
+        payload.written_by = Writer::Launcher;
+        payload.updated_at = vesper_core::sync::now_rfc3339();
+        handle
+            .profiles
+            .update_client_settings(id, payload)
+            .map_err(|e| e.to_string())?;
+        self.reload_profiles()?;
+        self.client_theme_loaded_for = None;
+        self.sync_forms();
+        Ok(())
+    }
+
+    pub fn toggle_mod_enabled(&mut self, mod_id: &str, enabled: bool) -> Result<(), String> {
+        let id = self
+            .selected_profile
+            .ok_or_else(|| "select a profile first".to_string())?;
+        let handle = self.backend_handle()?;
+        let mut profile = handle.profiles.get(id).map_err(|e| e.to_string())?;
+        if profile.locked {
+            return Err(format!(
+                "profile `{}` is locked — unlock it to edit",
+                profile.name
+            ));
+        }
+        let Some(entry) = profile.mods.iter_mut().find(|m| m.id == mod_id) else {
+            return Err(format!("mod `{mod_id}` is not installed in this profile"));
+        };
+        entry.enabled = enabled;
+        handle
+            .profiles
+            .update(&profile)
+            .map_err(|e| e.to_string())?;
+        self.reload_profiles()?;
+        Ok(())
+    }
+}
+
+fn read_file_tail(path: &Path, max_bytes: u64) -> std::io::Result<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    let start = len.saturating_sub(max_bytes);
+    if start > 0 {
+        file.seek(SeekFrom::Start(start))?;
+    }
+    let mut bytes = Vec::with_capacity((len - start) as usize);
+    file.read_to_end(&mut bytes)?;
+    if start > 0
+        && let Some(pos) = bytes.iter().position(|&b| b == b'\n')
+    {
+        bytes.drain(0..=pos);
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+// ----- async worker ---------------------------------------------------------
+
+fn spawn_worker(
+    runtime: &tokio::runtime::Handle,
+    mut cmd_rx: mpsc::UnboundedReceiver<AppCommand>,
+    backend: Arc<Mutex<Backend>>,
+    shared: Arc<Mutex<SharedState>>,
+    next_job_id: Arc<AtomicU64>,
+    ctx: egui::Context,
+) {
+    runtime.spawn(async move {
+        while let Some(command) = cmd_rx.recv().await {
+            let kind = command.kind();
+            let backend = Arc::clone(&backend);
+            let shared = Arc::clone(&shared);
+            let next_job_id = Arc::clone(&next_job_id);
+            let ctx_task = ctx.clone();
+            tokio::spawn(async move {
+                let handle = {
+                    let guard = lock_backend(&backend);
+                    guard.handle()
+                };
+                let inner = tokio::spawn(run_command(
+                    command,
+                    handle,
+                    Arc::clone(&shared),
+                    next_job_id,
+                    ctx_task.clone(),
+                ))
+                .await;
+                match inner {
+                    Ok(Ok(())) => {}
+                    Ok(Err(err)) => report_command_error(kind, &err, &shared),
+                    Err(join_err) => {
+                        let message = if join_err.is_panic() {
+                            "backend call panicked (is the backend implementation available?)"
+                                .to_string()
+                        } else {
+                            format!("background task failed: {join_err}")
+                        };
+                        report_command_error(kind, &message, &shared);
+                    }
+                }
+                ctx_task.request_repaint();
+            });
+        }
+    });
+}
+
+async fn run_command(
+    command: AppCommand,
+    handle: BackendHandle,
+    shared: Arc<Mutex<SharedState>>,
+    next_job_id: Arc<AtomicU64>,
+    ctx: egui::Context,
+) -> Result<(), String> {
+    match command {
+        AppCommand::FetchManifest => {
+            {
+                let mut state = lock_shared(&shared);
+                state.manifest_loading = true;
+                state.manifest_error = None;
+            }
+            ctx.request_repaint();
+            let manifest = VersionManifest::fetch(handle.downloader.client())
+                .await
+                .map_err(|e| e.to_string())?;
+            {
+                let mut state = lock_shared(&shared);
+                state.push_status(
+                    BannerKind::Info,
+                    format!(
+                        "Loaded {} Minecraft versions from Mojang",
+                        manifest.versions.len()
+                    ),
+                );
+                state.manifest = Some(manifest);
+                state.manifest_loading = false;
+                state.manifest_error = None;
+            }
+            ctx.request_repaint();
+            Ok(())
+        }
+        AppCommand::Launch { profile_id } => {
+            {
+                let mut state = lock_shared(&shared);
+                if state.launch_running {
+                    return Ok(());
+                }
+                state.launch_running = true;
+                state.set_banner(
+                    BannerKind::Info,
+                    "Preparing launch",
+                    Some("Resolving version, Java and game files".to_string()),
+                );
+            }
+            ctx.request_repaint();
+            let result = launch::launch_profile(
+                profile_id,
+                handle.profiles,
+                handle.paths,
+                handle.downloader,
+                handle.auth,
+                Arc::clone(&shared),
+                next_job_id,
+                ctx.clone(),
+            )
+            .await;
+            lock_shared(&shared).launch_running = false;
+            ctx.request_repaint();
+            result.map_err(|e| e.to_string())
+        }
+        AppCommand::SearchMods { query } => {
+            let query = query.trim().to_string();
+            {
+                let mut state = lock_shared(&shared);
+                state.mod_loading = true;
+                state.mod_error = None;
+            }
+            ctx.request_repaint();
+            let client = ModrinthClient::new(handle.downloader.client().clone());
+            let results = client.search(&query, 20).await.map_err(|e| e.to_string())?;
+            {
+                let mut state = lock_shared(&shared);
+                state.mod_results = results;
+                state.mod_loading = false;
+                state.mod_error = None;
+            }
+            ctx.request_repaint();
+            Ok(())
+        }
+        AppCommand::InstallMod { profile_id, slug } => {
+            {
+                let mut state = lock_shared(&shared);
+                state.mod_install_busy = true;
+                state.mod_install_slug = Some(slug.clone());
+                state.mod_message = None;
+            }
+            ctx.request_repaint();
+            let profile = handle.profiles.get(profile_id).map_err(|e| e.to_string())?;
+            if profile.locked {
+                return Err(format!(
+                    "profile `{}` is locked — unlock it to install mods",
+                    profile.name
+                ));
+            }
+            if !profile.loader.kind.supports_in_game_features() {
+                return Err(
+                    "mods require a non-Vanilla loader; edit the profile loader first".into(),
+                );
+            }
+            let client = ModrinthClient::new(handle.downloader.client().clone());
+            let download = client
+                .resolve_download(&slug, &profile.game_version, profile.loader.kind.as_str())
+                .await
+                .map_err(|e| e.to_string())?;
+            let mut entry = download.to_mod_entry();
+            let conflicts = modpacks::detect_conflicts(&profile.mods, &[entry.clone()]);
+            if !conflicts.is_empty() {
+                return Err(format!(
+                    "conflicts with installed mods: {}",
+                    conflict_summary(&conflicts)
+                ));
+            }
+            let safe_name = safe_file_name(&download.file_name);
+            entry.file_name = safe_name.clone();
+            let mods_dir = handle
+                .paths
+                .instance_dir(&profile.instance_dir)
+                .join("mods");
+            std::fs::create_dir_all(&mods_dir)
+                .map_err(|e| format!("create {}: {e}", mods_dir.display()))?;
+            let request = DownloadRequest {
+                url: download.url.clone(),
+                dest: mods_dir.join(&safe_name),
+                checksum: download.sha1.clone().map(Checksum::Sha1),
+                resume: true,
+            };
+            let label = format!("{} {}", download.title, download.version_number);
+            launch::download_with_job(
+                &handle.downloader,
+                &request,
+                &label,
+                &shared,
+                &next_job_id,
+                &ctx,
+            )
+            .await?;
+            let mut profile = handle.profiles.get(profile_id).map_err(|e| e.to_string())?;
+            if profile.locked {
+                return Err(format!(
+                    "profile `{}` was locked during installation",
+                    profile.name
+                ));
+            }
+            profile.mods.retain(|m| m.id != entry.id);
+            profile.mods.push(entry);
+            handle
+                .profiles
+                .update(&profile)
+                .map_err(|e| e.to_string())?;
+            let message = format!(
+                "Installed {} {} into {}",
+                download.title, download.version_number, profile.name
+            );
+            {
+                let mut state = lock_shared(&shared);
+                state.mod_install_busy = false;
+                state.mod_install_slug = None;
+                state.mod_message = Some(message.clone());
+                state.profiles_dirty = true;
+                state.push_status(BannerKind::Success, message);
+            }
+            ctx.request_repaint();
+            Ok(())
+        }
+        AppCommand::InspectModpack {
+            archive,
+            profile_id,
+        } => {
+            {
+                let mut state = lock_shared(&shared);
+                state.modpack_inspecting = true;
+                state.modpack_error = None;
+                state.modpack_info = None;
+            }
+            ctx.request_repaint();
+            let index = modpacks::parse_mrpack_index(&archive).map_err(|e| e.to_string())?;
+            let profile = match profile_id {
+                Some(id) => Some(handle.profiles.get(id).map_err(|e| e.to_string())?),
+                None => None,
+            };
+            let incoming = mrpack_entries(&index);
+            let conflicts = profile
+                .as_ref()
+                .map(|p| modpacks::detect_conflicts(&p.mods, &incoming))
+                .unwrap_or_default();
+            let info = ModpackInfo {
+                archive,
+                name: index.name.clone(),
+                version_id: index.version_id.clone(),
+                game_version: index
+                    .dependencies
+                    .get("minecraft")
+                    .cloned()
+                    .unwrap_or_default(),
+                loader: mrpack_loader(&index.dependencies),
+                summary: index.summary.clone(),
+                file_count: index.files.len(),
+                conflicts,
+            };
+            {
+                let mut state = lock_shared(&shared);
+                state.modpack_info = Some(info);
+                state.modpack_inspecting = false;
+                state.modpack_error = None;
+            }
+            ctx.request_repaint();
+            Ok(())
+        }
+        AppCommand::InstallModpack {
+            archive,
+            profile_id,
+        } => {
+            {
+                let mut state = lock_shared(&shared);
+                state.modpack_installing = true;
+                state.modpack_message = None;
+                state.modpack_error = None;
+            }
+            ctx.request_repaint();
+            if !archive.is_file() {
+                return Err(format!("modpack archive not found: {}", archive.display()));
+            }
+            let index = modpacks::parse_mrpack_index(&archive).map_err(|e| e.to_string())?;
+            let mut profile = handle.profiles.get(profile_id).map_err(|e| e.to_string())?;
+            if profile.locked {
+                return Err(format!(
+                    "profile `{}` is locked — unlock it to install modpacks",
+                    profile.name
+                ));
+            }
+            let entries = mrpack_entries(&index);
+            let conflicts = modpacks::detect_conflicts(&profile.mods, &entries);
+            if !conflicts.is_empty() {
+                return Err(format!(
+                    "conflicts with installed mods: {}",
+                    conflict_summary(&conflicts)
+                ));
+            }
+            let game_dir = handle.paths.instance_dir(&profile.instance_dir);
+            std::fs::create_dir_all(&game_dir)
+                .map_err(|e| format!("create {}: {e}", game_dir.display()))?;
+            let result = modpacks::install_mrpack(&archive, &game_dir, &handle.downloader)
+                .await
+                .map_err(|e| e.to_string())?;
+            for entry in entries {
+                profile.mods.retain(|m| m.id != entry.id);
+                profile.mods.push(entry);
+            }
+            handle
+                .profiles
+                .update(&profile)
+                .map_err(|e| e.to_string())?;
+
+            let library = handle.paths.data_dir.join("modpacks");
+            std::fs::create_dir_all(&library)
+                .map_err(|e| format!("create {}: {e}", library.display()))?;
+            if let Some(file_name) = archive.file_name() {
+                let dest = library.join(file_name);
+                let same = match (
+                    std::fs::canonicalize(&archive),
+                    std::fs::canonicalize(&dest),
+                ) {
+                    (Ok(a), Ok(b)) => a == b,
+                    _ => false,
+                };
+                if !same {
+                    copy_file_atomic(&archive, &dest)?;
+                }
+            }
+            let message = format!(
+                "Installed modpack `{}` v{} for {} ({}) — {} files, overrides applied: {}",
+                result.name,
+                result.version_id,
+                result.game_version,
+                result.loader,
+                result.files_installed,
+                if result.overrides_applied {
+                    "yes"
+                } else {
+                    "no"
+                }
+            );
+            {
+                let mut state = lock_shared(&shared);
+                state.modpack_installing = false;
+                state.modpack_message = Some(message.clone());
+                state.profiles_dirty = true;
+                state.push_status(BannerKind::Success, message);
+            }
+            ctx.request_repaint();
+            Ok(())
+        }
+        AppCommand::RefreshAccounts => {
+            {
+                let mut state = lock_shared(&shared);
+                state.accounts_loading = true;
+                state.accounts_error = None;
+            }
+            ctx.request_repaint();
+            let store = handle.token_store.load().map_err(|e| e.to_string())?;
+            {
+                let mut state = lock_shared(&shared);
+                state.accounts = store.accounts;
+                state.active_uuid = store.active;
+                state.accounts_loading = false;
+                state.accounts_error = None;
+            }
+            ctx.request_repaint();
+            Ok(())
+        }
+        AppCommand::BeginDeviceCode => {
+            {
+                let mut state = lock_shared(&shared);
+                state.auth_starting = true;
+                state.auth_cancel = false;
+                state.auth_error = None;
+                state.auth_flow = None;
+            }
+            ctx.request_repaint();
+            let device = handle
+                .auth
+                .begin_device_code()
+                .await
+                .map_err(|e| e.to_string())?;
+            {
+                let mut state = lock_shared(&shared);
+                state.auth_starting = false;
+                if state.auth_cancel {
+                    state.auth_cancel = false;
+                    return Ok(());
+                }
+                state.auth_flow = Some(AuthFlowState {
+                    device: device.clone(),
+                    status: AuthFlowStatus::Pending,
+                    started: Instant::now(),
+                    message: Some("Waiting for authorization".to_string()),
+                    cancel_requested: false,
+                });
+            }
+            ctx.request_repaint();
+            let interval = Duration::from_secs(device.interval.max(1));
+            loop {
+                let (canceled, expired) = {
+                    let state = lock_shared(&shared);
+                    let flow = state.auth_flow.as_ref();
+                    let canceled = state.auth_cancel || flow.is_some_and(|f| f.cancel_requested);
+                    let expired = !canceled
+                        && flow.is_some_and(|f| f.started.elapsed().as_secs() >= device.expires_in);
+                    (canceled, expired)
+                };
+                if canceled {
+                    let mut state = lock_shared(&shared);
+                    state.auth_cancel = false;
+                    if let Some(flow) = state.auth_flow.as_mut() {
+                        flow.status = AuthFlowStatus::Canceled;
+                        flow.message = Some("Sign-in canceled".to_string());
+                    }
+                    ctx.request_repaint();
+                    return Ok(());
+                }
+                if expired {
+                    let mut state = lock_shared(&shared);
+                    if let Some(flow) = state.auth_flow.as_mut() {
+                        flow.status = AuthFlowStatus::Expired;
+                        flow.message = Some("Device code expired — start again".to_string());
+                    }
+                    state.push_status(BannerKind::Info, "Microsoft device code expired");
+                    ctx.request_repaint();
+                    return Ok(());
+                }
+                match handle.auth.poll(&device).await {
+                    Ok(PollResult::Pending) => {
+                        {
+                            let mut state = lock_shared(&shared);
+                            if let Some(flow) = state.auth_flow.as_mut() {
+                                flow.message = Some(
+                                    "Waiting for you to authorize the code in the browser"
+                                        .to_string(),
+                                );
+                            }
+                        }
+                        ctx.request_repaint();
+                        tokio::time::sleep(interval).await;
+                    }
+                    Ok(PollResult::Succeeded(account)) => {
+                        let (accounts, active) = persist_account(&handle, account.clone())?;
+                        let message = format!("Signed in as {}", account.username);
+                        {
+                            let mut state = lock_shared(&shared);
+                            state.accounts = accounts;
+                            state.active_uuid = active;
+                            state.accounts_error = None;
+                            if let Some(flow) = state.auth_flow.as_mut() {
+                                flow.status = AuthFlowStatus::Succeeded;
+                                flow.message = Some(message.clone());
+                            }
+                            state.push_status(BannerKind::Success, message);
+                        }
+                        ctx.request_repaint();
+                        return Ok(());
+                    }
+                    Ok(PollResult::Expired) => {
+                        let mut state = lock_shared(&shared);
+                        if let Some(flow) = state.auth_flow.as_mut() {
+                            flow.status = AuthFlowStatus::Expired;
+                            flow.message = Some("Device code expired — start again".to_string());
+                        }
+                        state.push_status(BannerKind::Info, "Microsoft device code expired");
+                        ctx.request_repaint();
+                        return Ok(());
+                    }
+                    Ok(PollResult::Declined) => {
+                        let mut state = lock_shared(&shared);
+                        if let Some(flow) = state.auth_flow.as_mut() {
+                            flow.status = AuthFlowStatus::Declined;
+                            flow.message =
+                                Some("Authorization was declined in the browser".to_string());
+                        }
+                        state.push_status(BannerKind::Info, "Microsoft sign-in declined");
+                        ctx.request_repaint();
+                        return Ok(());
+                    }
+                    Err(err) => {
+                        let message = err.to_string();
+                        let mut state = lock_shared(&shared);
+                        if let Some(flow) = state.auth_flow.as_mut() {
+                            flow.status = AuthFlowStatus::Failed(message.clone());
+                            flow.message = Some(message.clone());
+                        }
+                        state.auth_error = Some(message.clone());
+                        state.push_status(BannerKind::Failed, format!("Sign-in failed: {message}"));
+                        ctx.request_repaint();
+                        return Ok(());
+                    }
+                }
+            }
+        }
+        AppCommand::SetActiveAccount { uuid } => {
+            handle.auth.set_active(&uuid).map_err(|e| e.to_string())?;
+            {
+                let mut state = lock_shared(&shared);
+                state.active_uuid = Some(uuid);
+                state.accounts_error = None;
+            }
+            ctx.request_repaint();
+            Ok(())
+        }
+        AppCommand::RemoveAccount { uuid } => {
+            handle
+                .auth
+                .remove_account(&uuid)
+                .map_err(|e| e.to_string())?;
+            let store = handle.token_store.load().map_err(|e| e.to_string())?;
+            {
+                let mut state = lock_shared(&shared);
+                state.accounts = store.accounts;
+                state.active_uuid = store.active;
+                state.accounts_error = None;
+            }
+            ctx.request_repaint();
+            Ok(())
+        }
+    }
+}
+
+fn persist_account(
+    handle: &BackendHandle,
+    account: Account,
+) -> Result<(Vec<Account>, Option<String>), String> {
+    let mut store = handle.token_store.load().map_err(|e| e.to_string())?;
+    store.accounts.retain(|a| a.uuid != account.uuid);
+    store.accounts.push(account.clone());
+    if store.active.is_none() {
+        store.active = Some(account.uuid);
+    }
+    handle.token_store.save(&store).map_err(|e| e.to_string())?;
+    Ok((store.accounts, store.active))
+}
+
+fn mrpack_entries(index: &MrpackIndex) -> Vec<ModEntry> {
+    let mut entries = Vec::with_capacity(index.files.len());
+    for file in &index.files {
+        if let Some(env) = &file.env
+            && env.client.eq_ignore_ascii_case("unsupported")
+        {
+            continue;
+        }
+        let file_name = file
+            .path
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(&file.path)
+            .to_string();
+        entries.push(ModEntry {
+            id: format!("file:{}", file.path),
+            name: file_name.clone(),
+            version_id: None,
+            file_name,
+            source: ModSource::Local,
+            enabled: true,
+        });
+    }
+    entries
+}
+
+fn mrpack_loader(dependencies: &std::collections::BTreeMap<String, String>) -> String {
+    if dependencies.contains_key("neoforge") {
+        "neoforge".to_string()
+    } else if dependencies.contains_key("forge") {
+        "forge".to_string()
+    } else if dependencies.contains_key("fabric-loader") {
+        "fabric".to_string()
+    } else if dependencies.contains_key("quilt-loader") {
+        "quilt".to_string()
+    } else {
+        "vanilla".to_string()
+    }
+}
+
+fn safe_file_name(name: &str) -> String {
+    let file = name
+        .rsplit(['/', '\\'])
+        .next()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("mod.jar");
+    let sanitized: String = file
+        .chars()
+        .map(|c| if c.is_control() { '_' } else { c })
+        .collect();
+    if sanitized.is_empty() {
+        "mod.jar".to_string()
+    } else {
+        sanitized
+    }
+}
+
+fn conflict_summary(conflicts: &[ModConflict]) -> String {
+    conflicts
+        .iter()
+        .map(|conflict| format!("{} ↔ {}: {}", conflict.a, conflict.b, conflict.reason))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+fn copy_file_atomic(src: &Path, dest: &Path) -> Result<(), String> {
+    let parent = dest
+        .parent()
+        .ok_or_else(|| format!("invalid destination {}", dest.display()))?;
+    std::fs::create_dir_all(parent).map_err(|e| format!("create {}: {e}", parent.display()))?;
+    let file_name = dest.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+    let tmp = parent.join(format!(
+        ".{file_name}.tmp-{}-{}",
+        std::process::id(),
+        Utc::now().timestamp_millis()
+    ));
+    std::fs::copy(src, &tmp).map_err(|e| format!("copy {}: {e}", src.display()))?;
+    std::fs::rename(&tmp, dest).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("rename {}: {e}", dest.display())
+    })
+}
+
+fn report_command_error(kind: CommandKind, err: &str, shared: &Arc<Mutex<SharedState>>) {
+    let mut state = lock_shared(shared);
+    match kind {
+        CommandKind::FetchManifest => {
+            state.manifest_loading = false;
+            state.manifest_error = Some(err.to_string());
+        }
+        CommandKind::Launch => {
+            state.launch_running = false;
+            state.set_banner(BannerKind::Failed, "Launch failed", Some(err.to_string()));
+            state.push_status(BannerKind::Failed, format!("Launch failed: {err}"));
+        }
+        CommandKind::SearchMods => {
+            state.mod_loading = false;
+            state.mod_error = Some(err.to_string());
+        }
+        CommandKind::InstallMod => {
+            state.mod_install_busy = false;
+            state.mod_install_slug = None;
+            state.mod_message = Some(format!("Install failed: {err}"));
+            state.push_status(BannerKind::Failed, format!("Mod install failed: {err}"));
+        }
+        CommandKind::InspectModpack => {
+            state.modpack_inspecting = false;
+            state.modpack_error = Some(err.to_string());
+        }
+        CommandKind::InstallModpack => {
+            state.modpack_installing = false;
+            state.modpack_message = Some(format!("Install failed: {err}"));
+            state.push_status(BannerKind::Failed, format!("Modpack install failed: {err}"));
+        }
+        CommandKind::RefreshAccounts => {
+            state.accounts_loading = false;
+            state.accounts_error = Some(err.to_string());
+        }
+        CommandKind::BeginDeviceCode => {
+            state.auth_starting = false;
+            state.auth_error = Some(err.to_string());
+            if let Some(flow) = state.auth_flow.as_mut()
+                && flow.status == AuthFlowStatus::Pending
+            {
+                flow.status = AuthFlowStatus::Failed(err.to_string());
+                flow.message = Some(err.to_string());
+            }
+        }
+        CommandKind::SetActiveAccount | CommandKind::RemoveAccount => {
+            state.accounts_error = Some(err.to_string());
+        }
+    }
+}
+
+/// Query whether a download job carries an abort handle.
+pub fn job_abortable(job: &DownloadJob) -> bool {
+    matches!(job.state, JobState::Running) && job.abort.is_some()
+}
+
+/// Fraction completed for a download job, if the total size is known.
+pub fn job_fraction(job: &DownloadJob) -> Option<f32> {
+    job.progress.fraction()
+}
