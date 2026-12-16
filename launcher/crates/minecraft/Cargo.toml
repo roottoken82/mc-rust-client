@@ -13,3 +13,4 @@ serde_json = { workspace = true }
 tracing = { workspace = true }
 reqwest = { workspace = true }
 url = { workspace = true }
+zip = { workspace = true }
