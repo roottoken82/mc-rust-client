@@ -5,7 +5,7 @@ import dev.vesper.sync.GraphicsSettings;
 import dev.vesper.sync.Ids;
 import dev.vesper.sync.KeyConflict;
 import dev.vesper.sync.SyncPayload;
-import dev.vesper.sync.ThemeSettings;
+import dev.vesper.sync.Theme;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -227,12 +227,16 @@ public final class MojmapModMenuScreen extends Screen {
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        ThemeSettings theme = mod.config().theme();
+        Theme theme = mod.config().theme();
         int textColor = MojmapTheme.text(theme);
         int secondary = MojmapTheme.textSecondary(theme);
-        graphics.fill(0, 0, width, height, 0x88000000);
-        graphics.fill(panelX, panelY, panelX + PANEL_W, panelY + PANEL_H, MojmapTheme.surface(theme, 0.96f));
-        graphics.renderOutline(panelX, panelY, PANEL_W, PANEL_H, MojmapTheme.primary(theme));
+        graphics.fill(0, 0, width, height, MojmapTheme.background(theme, 0.53f));
+        graphics.fill(panelX, panelY, panelX + PANEL_W, panelY + PANEL_H, MojmapTheme.card(theme, 0.96f));
+        graphics.fill(panelX, panelY, panelX + PANEL_W, panelY + 22, MojmapTheme.elevated(theme, 0.96f));
+        graphics.fill(panelX + 1, panelY + 22, panelX + 142, panelY + PANEL_H - 1,
+                MojmapTheme.sidebar(theme, 0.94f));
+        drawAccentGradient(graphics, theme);
+        graphics.renderOutline(panelX, panelY, PANEL_W, PANEL_H, MojmapTheme.border(theme));
         graphics.drawCenteredString(font, title, width / 2, panelY + 8, textColor);
         graphics.drawString(font, "Features", panelX + 8, panelY + 17, secondary, false);
         graphics.drawString(font, "Keybindings (click to rebind)", panelX + 146, panelY + 17, secondary, false);
@@ -248,6 +252,7 @@ public final class MojmapModMenuScreen extends Screen {
                 false
         );
         super.render(graphics, mouseX, mouseY, partialTick);
+        drawRowStates(graphics, theme, mouseX, mouseY);
 
         List<KeyConflict> conflicts = SyncPayload.findKeyConflicts(mod.config().hotkeys());
         int warnY = Math.min(height - 12, panelY + PANEL_H + 14);
@@ -262,15 +267,51 @@ public final class MojmapModMenuScreen extends Screen {
                 }
                 sb.append(" -> ").append(String.join(", ", c.actions()));
             }
-            graphics.drawCenteredString(font, sb.toString(), width / 2, warnY, 0xFFFF5555);
+            graphics.drawCenteredString(font, sb.toString(), width / 2, warnY, MojmapTheme.error(theme));
         } else if (rebindingAction != null) {
             graphics.drawCenteredString(
                     font,
                     "Press a key for " + actionName(rebindingAction) + " (ESC to cancel)",
                     width / 2,
                     warnY,
-                    MojmapTheme.accent(theme)
+                    MojmapTheme.warning(theme)
             );
+        }
+    }
+
+    private void drawAccentGradient(GuiGraphics graphics, Theme theme) {
+        int start = MojmapTheme.accentStart(theme);
+        int end = MojmapTheme.accentEnd(theme);
+        for (int i = 0; i < PANEL_W; i++) {
+            float t = PANEL_W <= 1 ? 0.0f : (float) i / (float) (PANEL_W - 1);
+            graphics.fill(panelX + i, panelY, panelX + i + 1, panelY + 2,
+                    MojmapTheme.blend(start, end, t));
+        }
+    }
+
+    private void drawRowStates(GuiGraphics graphics, Theme theme, int mouseX, int mouseY) {
+        int hoverColor = MojmapTheme.hover(theme);
+        int featureY = panelY + 28;
+        int featureIndex = 0;
+        for (String ignored : featureButtons.keySet()) {
+            int y = featureY + featureIndex * 20;
+            if (mouseX >= panelX + 8 && mouseX <= panelX + 136 && mouseY >= y && mouseY <= y + 18) {
+                graphics.renderOutline(panelX + 7, y - 1, 130, 20, hoverColor);
+            }
+            featureIndex++;
+        }
+        int keyY = panelY + 28;
+        int keyIndex = 0;
+        for (String action : keyButtons.keySet()) {
+            int y = keyY + keyIndex * 20;
+            if (action.equals(rebindingAction)) {
+                graphics.fill(panelX + 142, y, panelX + 144, y + 18, MojmapTheme.selection(theme));
+                graphics.renderOutline(panelX + 145, y - 1, 278, 20, MojmapTheme.focus(theme));
+            } else if (mouseX >= panelX + 146 && mouseX <= panelX + 422
+                    && mouseY >= y && mouseY <= y + 18) {
+                graphics.renderOutline(panelX + 145, y - 1, 278, 20, hoverColor);
+            }
+            keyIndex++;
         }
     }
 

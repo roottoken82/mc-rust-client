@@ -6,6 +6,7 @@ import dev.vesper.sync.GraphicsSettings;
 import dev.vesper.sync.Ids;
 import dev.vesper.sync.SyncFile;
 import dev.vesper.sync.SyncPayload;
+import dev.vesper.sync.Theme;
 import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -211,28 +212,31 @@ public final class VesperFabricClient implements ClientModInitializer {
         KeyBinding toggleHud = actionBindings.get(Ids.Action.TOGGLE_HUD);
         if (toggleHud != null && toggleHud.wasPressed()) {
             hudVisible = !hudVisible;
-            sendActionbar(client, "Vesper HUD: " + (hudVisible ? "ON" : "OFF"));
+            sendActionbar(client, "Vesper HUD: " + (hudVisible ? "ON" : "OFF"), hudVisible);
         }
         KeyBinding toggleSprint = actionBindings.get(Ids.Action.TOGGLE_SPRINT);
         if (toggleSprint != null && toggleSprint.wasPressed()) {
             config.toggleFeature(Ids.Feature.TOGGLE_SPRINT);
-            sendActionbar(
-                    client,
-                    "Vesper Toggle Sprint: " + (config.featureEnabled(Ids.Feature.TOGGLE_SPRINT) ? "ON" : "OFF")
-            );
+            boolean sprintOn = config.featureEnabled(Ids.Feature.TOGGLE_SPRINT);
+            sendActionbar(client, "Vesper Toggle Sprint: " + (sprintOn ? "ON" : "OFF"), sprintOn);
         }
         KeyBinding fullbright = actionBindings.get(Ids.Action.FULLBRIGHT);
         if (fullbright != null && fullbright.wasPressed()) {
             config.toggleFeature(Ids.Feature.FULLBRIGHT);
             boolean on = config.featureEnabled(Ids.Feature.FULLBRIGHT);
             applyFullbright(client, on);
-            sendActionbar(client, "Vesper Fullbright: " + (on ? "ON" : "OFF"));
+            sendActionbar(client, "Vesper Fullbright: " + (on ? "ON" : "OFF"), on);
         }
     }
 
-    private static void sendActionbar(MinecraftClient client, String message) {
+    private void sendActionbar(MinecraftClient client, String message, boolean active) {
         if (client.player != null) {
-            client.player.sendMessage(Text.literal(message), true);
+            Theme theme = config.theme();
+            int color = active ? VesperTheme.success(theme) : VesperTheme.textSecondary(theme);
+            client.player.sendMessage(
+                    Text.literal(message).styled(style -> style.withColor(VesperTheme.rgb(color))),
+                    true
+            );
         }
     }
 

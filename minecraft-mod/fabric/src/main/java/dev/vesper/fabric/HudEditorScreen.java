@@ -5,7 +5,7 @@ import dev.vesper.sync.Anchor;
 import dev.vesper.sync.HudElement;
 import dev.vesper.sync.Ids;
 import dev.vesper.sync.Rgba;
-import dev.vesper.sync.ThemeSettings;
+import dev.vesper.sync.Theme;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -200,10 +200,13 @@ public final class HudEditorScreen extends Screen {
 
     @Override
     public void render(DrawContext context, int mouseX, int mouseY, float delta) {
-        ThemeSettings theme = mod.config().theme();
+        Theme theme = mod.config().theme();
         int textColor = VesperTheme.text(theme);
         int secondary = VesperTheme.textSecondary(theme);
-        context.fill(0, 0, width, height, 0x96000000);
+        context.fill(0, 0, width, height, VesperTheme.background(theme, 0.59f));
+        context.fill(0, 0, width, 34, VesperTheme.elevated(theme, 0.92f));
+        context.fill(0, 34, width, 35, VesperTheme.border(theme));
+        drawAccentGradient(context, theme);
         context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 8, textColor);
         context.drawTextWithShadow(
                 textRenderer,
@@ -244,7 +247,8 @@ public final class HudEditorScreen extends Screen {
                         h.anchor.jsonName(),
                         h.background.enabled ? "on" : "off"
                 );
-                context.drawCenteredTextWithShadow(textRenderer, info, width / 2, height - 58, VesperTheme.accent(theme));
+                context.drawCenteredTextWithShadow(textRenderer, info, width / 2, height - 58,
+                        VesperTheme.selection(theme));
             }
         }
         super.render(context, mouseX, mouseY, delta);
@@ -252,6 +256,15 @@ public final class HudEditorScreen extends Screen {
 
     private int panelInfoX() {
         return 8;
+    }
+
+    private void drawAccentGradient(DrawContext context, Theme theme) {
+        int start = VesperTheme.accentStart(theme);
+        int end = VesperTheme.accentEnd(theme);
+        for (int i = 0; i < width; i++) {
+            float t = width <= 1 ? 0.0f : (float) i / (float) (width - 1);
+            context.fill(i, 35, i + 1, 37, VesperTheme.blend(start, end, t));
+        }
     }
 
     @Override

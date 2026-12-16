@@ -5,9 +5,10 @@ import dev.vesper.sync.FeatureState;
 import dev.vesper.sync.GraphicsSettings;
 import dev.vesper.sync.HudElement;
 import dev.vesper.sync.KeyBinding;
+import dev.vesper.sync.Presets;
 import dev.vesper.sync.SyncFile;
 import dev.vesper.sync.SyncPayload;
-import dev.vesper.sync.ThemeSettings;
+import dev.vesper.sync.Theme;
 import dev.vesper.sync.Writer;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -210,12 +211,12 @@ public final class VesperConfig {
         mutate(p -> p.graphics = graphics == null ? new GraphicsSettings() : graphics.copy());
     }
 
-    public synchronized ThemeSettings theme() {
+    public synchronized Theme theme() {
         return payload.theme.copy();
     }
 
-    public synchronized void setTheme(ThemeSettings theme) {
-        mutate(p -> p.theme = theme == null ? new ThemeSettings() : theme.copy());
+    public synchronized void setTheme(Theme theme) {
+        mutate(p -> p.theme = theme == null ? Presets.classic() : theme.copy());
     }
 
     /** Apply an arbitrary mutation, then timestamp, auto-save and notify. */

@@ -9,8 +9,10 @@ import dev.vesper.sync.GraphicsSettings;
 import dev.vesper.sync.HudElement;
 import dev.vesper.sync.Ids;
 import dev.vesper.sync.KeyBinding;
+import dev.vesper.sync.Presets;
 import dev.vesper.sync.SyncFile;
 import dev.vesper.sync.SyncPayload;
+import dev.vesper.sync.Theme;
 import dev.vesper.sync.Writer;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -82,11 +84,14 @@ class VesperConfigTest {
         SyncPayload incoming = Defaults.defaultPayload(Writer.LAUNCHER);
         incoming.hotkeys.put(Ids.Action.TOGGLE_HUD, new KeyBinding("key.keyboard.j", List.of()));
         incoming.graphics.fpsLimit = 144;
+        Theme dracula = Presets.builtin(Presets.PRESET_DRACULA);
+        incoming.theme = dracula;
         config.fromSync(incoming);
         SyncPayload out = config.toSync();
         assertEquals(Writer.MOD, out.writtenBy);
         assertEquals("key.keyboard.j", out.hotkeys.get(Ids.Action.TOGGLE_HUD).key);
         assertEquals(144, out.graphics.fpsLimit);
+        assertEquals(dracula, out.theme);
         // toSync returns a copy: mutating it must not affect the config.
         out.hotkeys.get(Ids.Action.TOGGLE_HUD).key = "key.keyboard.z";
         assertEquals("key.keyboard.j", config.hotkey(Ids.Action.TOGGLE_HUD).key);
@@ -101,12 +106,12 @@ class VesperConfigTest {
         disk.writtenBy = Writer.LAUNCHER;
         disk.updatedAt = "2030-01-01T00:00:00Z";
         disk.hotkeys.put(Ids.Action.TOGGLE_HUD, new KeyBinding("key.keyboard.m", List.of()));
-        disk.theme.accent = "#00FF00";
+        disk.theme.colors.accentStart = "#00FF00";
         SyncFile.save(path, disk);
 
         assertTrue(config.reconcileWithDisk());
         assertEquals("key.keyboard.m", config.hotkey(Ids.Action.TOGGLE_HUD).key);
-        assertEquals("#00FF00", config.theme().accent);
+        assertEquals("#00FF00", config.theme().colors.accentStart);
         // local-only keys were preserved through merge
         assertEquals("key.keyboard.c", config.hotkey(Ids.Action.ZOOM).key);
         // Calling again with no newer changes is a no-op.
@@ -135,6 +140,110 @@ class VesperConfigTest {
         assertTrue(sync.background.enabled);
         assertTrue(sync.background.border);
         assertEquals(Anchor.TOP_RIGHT, sync.anchor);
+    }
+
+    @Test
+    void presetColorsMatchRustThemeContract() {
+        List<Theme> themes = Presets.builtinThemes();
+        assertEquals(8, themes.size());
+        assertEquals(Presets.PRESET_IDS, themes.stream().map(t -> t.id).toList());
+        assertEquals(Presets.PRESET_CLASSIC, themes.get(0).id);
+        assertEquals(Presets.PRESET_PORCELAIN, themes.get(7).id);
+
+        // Spot-check semantic tokens against launcher/crates/core/src/theme.rs.
+        Theme classic = Presets.classic();
+        assertEquals("Classic", classic.name);
+        assertEquals("#000000", classic.colors.background);
+        assertEquals("#0B0B0D", classic.colors.sidebar);
+        assertEquals("#141416", classic.colors.card);
+        assertEquals("#1E1E22", classic.colors.elevated);
+        assertEquals("#FFFFFF", classic.colors.text);
+        assertEquals("#A1A1AA", classic.colors.textSecondary);
+        assertEquals("#29292E", classic.colors.border);
+        assertEquals("#F01425", classic.colors.accentStart);
+        assertEquals("#FF7A18", classic.colors.accentEnd);
+        assertEquals("#232327", classic.colors.hover);
+        assertEquals("#F01425", classic.colors.focus);
+        assertEquals("#F01425", classic.colors.selection);
+        assertEquals("#22C55E", classic.colors.success);
+        assertEquals("#F59E0B", classic.colors.warning);
+        assertEquals("#EF4444", classic.colors.error);
+
+        Theme dracula = Presets.builtin(Presets.PRESET_DRACULA);
+        assertEquals("#282A36", dracula.colors.background);
+        assertEquals("#BD93F9", dracula.colors.accentStart);
+        assertEquals("#FF79C6", dracula.colors.accentEnd);
+        assertEquals("#FF5555", dracula.colors.error);
+
+        Theme tokyo = Presets.builtin(Presets.PRESET_TOKYO_NIGHT);
+        assertEquals("#1A1B26", tokyo.colors.background);
+        assertEquals("#7AA2F7", tokyo.colors.selection);
+        assertEquals("#F7768E", tokyo.colors.error);
+
+        Theme mocha = Presets.builtin(Presets.PRESET_CATPPUCCIN_MOCHA);
+        assertEquals("#CDD6F4", mocha.colors.text);
+        assertEquals("#CBA6F7", mocha.colors.accentStart);
+        assertEquals("#F5C2E7", mocha.colors.accentEnd);
+
+        Theme nord = Presets.builtin(Presets.PRESET_NORD);
+        assertEquals("#2E3440", nord.colors.background);
+        assertEquals("#88C0D0", nord.colors.focus);
+        assertEquals("#A3BE8C", nord.colors.success);
+
+        Theme oceanic = Presets.builtin(Presets.PRESET_OCEANIC);
+        assertEquals("#071B26", oceanic.colors.background);
+        assertEquals("#00C2C7", oceanic.colors.accentStart);
+        assertEquals("#3A82FF", oceanic.colors.accentEnd);
+
+        Theme ultraviolet = Presets.builtin(Presets.PRESET_ULTRAVIOLET);
+        assertEquals("#100B1C", ultraviolet.colors.background);
+        assertEquals("#8B5CF6", ultraviolet.colors.selection);
+        assertEquals("#D946EF", ultraviolet.colors.accentEnd);
+
+        Theme porcelain = Presets.builtin(Presets.PRESET_PORCELAIN);
+        assertEquals("#F5F3EF", porcelain.colors.background);
+        assertEquals("#242424", porcelain.colors.text);
+        assertEquals("#DC2626", porcelain.colors.error);
+
+        assertTrue(classic.isBuiltin());
+        assertNull(Presets.builtin("unknown"));
+    }
+
+    @Test
+    void themeSerializationMatchesSnakeCaseContract() {
+        SyncPayload p = Defaults.defaultPayload(Writer.MOD);
+        String json = SyncFile.toJson(p);
+        assertTrue(json.contains("\"theme\""));
+        assertTrue(json.contains("\"text_secondary\""));
+        assertTrue(json.contains("\"accent_start\""));
+        assertTrue(json.contains("\"accent_end\""));
+        assertTrue(json.contains("\"preset\": \"classic\""));
+        assertFalse(json.contains("\"textSecondary\""));
+        assertFalse(json.contains("\"accentStart\""));
+
+        Theme custom = new Theme("custom", "Custom", null, Presets.classic().colors.copy());
+        custom.colors.background = "#112233";
+        p.theme = custom;
+        String customJson = SyncFile.toJson(p);
+        assertFalse(customJson.contains("\"preset\""));
+        SyncPayload back = SyncFile.fromJson(customJson);
+        assertEquals("custom", back.theme.id);
+        assertEquals("#112233", back.theme.colors.background);
+        assertNull(back.theme.preset);
+
+        SyncPayload missing = SyncFile.fromJson("{\"theme\":{\"colors\":{\"background\":\"#123456\"}}}");
+        assertEquals("#123456", missing.theme.colors.background);
+        assertEquals("#F01425", missing.theme.colors.accentStart);
+        assertNull(missing.theme.preset);
+
+        SyncPayload nulls = SyncFile.fromJson(
+                "{\"theme\":{\"id\":null,\"name\":null,\"colors\":{\"accent_end\":null}}}");
+        assertEquals("classic", nulls.theme.id);
+        assertEquals("Classic", nulls.theme.name);
+        assertEquals("#FF7A18", nulls.theme.colors.accentEnd);
+        assertEquals("#FFFFFF", nulls.theme.colors.text);
+        assertEquals(Theme.THEME_FORMAT, "vesper-theme");
+        assertEquals(1, Theme.THEME_VERSION);
     }
 
     @Test

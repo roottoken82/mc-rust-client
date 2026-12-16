@@ -5,7 +5,7 @@ import dev.vesper.sync.GraphicsSettings;
 import dev.vesper.sync.Ids;
 import dev.vesper.sync.KeyConflict;
 import dev.vesper.sync.SyncPayload;
-import dev.vesper.sync.ThemeSettings;
+import dev.vesper.sync.Theme;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -247,12 +247,16 @@ public final class VesperModMenuScreen extends Screen {
 
     @Override
     public void render(DrawContext context, int mouseX, int mouseY, float delta) {
-        ThemeSettings theme = mod.config().theme();
+        Theme theme = mod.config().theme();
         int textColor = VesperTheme.text(theme);
         int secondary = VesperTheme.textSecondary(theme);
-        context.fill(0, 0, width, height, 0x88000000);
-        context.fill(panelX, panelY, panelX + PANEL_W, panelY + PANEL_H, VesperTheme.surface(theme, 0.96f));
-        context.drawBorder(panelX, panelY, PANEL_W, PANEL_H, VesperTheme.primary(theme));
+        context.fill(0, 0, width, height, VesperTheme.background(theme, 0.53f));
+        context.fill(panelX, panelY, panelX + PANEL_W, panelY + PANEL_H, VesperTheme.card(theme, 0.96f));
+        context.fill(panelX, panelY, panelX + PANEL_W, panelY + 22, VesperTheme.elevated(theme, 0.96f));
+        context.fill(panelX + 1, panelY + 22, panelX + 142, panelY + PANEL_H - 1,
+                VesperTheme.sidebar(theme, 0.94f));
+        drawAccentGradient(context, theme);
+        context.drawBorder(panelX, panelY, PANEL_W, PANEL_H, VesperTheme.border(theme));
         context.drawCenteredTextWithShadow(textRenderer, title, width / 2, panelY + 8, textColor);
         context.drawTextWithShadow(textRenderer, "Features", panelX + 8, panelY + 17, secondary);
         context.drawTextWithShadow(textRenderer, "Keybindings (click to rebind)", panelX + 146, panelY + 17, secondary);
@@ -274,6 +278,7 @@ public final class VesperModMenuScreen extends Screen {
         );
 
         super.render(context, mouseX, mouseY, delta);
+        drawRowStates(context, theme, mouseX, mouseY);
 
         List<KeyConflict> conflicts = SyncPayload.findKeyConflicts(mod.config().hotkeys());
         int warnY = Math.min(height - 12, panelY + PANEL_H + 14);
@@ -288,15 +293,51 @@ public final class VesperModMenuScreen extends Screen {
                 }
                 sb.append(" -> ").append(String.join(", ", c.actions()));
             }
-            context.drawCenteredTextWithShadow(textRenderer, sb.toString(), width / 2, warnY, 0xFFFF5555);
+            context.drawCenteredTextWithShadow(textRenderer, sb.toString(), width / 2, warnY,
+                    VesperTheme.error(theme));
         } else if (rebindingAction != null) {
             context.drawCenteredTextWithShadow(
                     textRenderer,
                     "Press a key for " + actionName(rebindingAction) + " (ESC to cancel)",
                     width / 2,
                     warnY,
-                    VesperTheme.accent(theme)
+                    VesperTheme.warning(theme)
             );
+        }
+    }
+
+    private void drawAccentGradient(DrawContext context, Theme theme) {
+        int start = VesperTheme.accentStart(theme);
+        int end = VesperTheme.accentEnd(theme);
+        for (int i = 0; i < PANEL_W; i++) {
+            float t = PANEL_W <= 1 ? 0.0f : (float) i / (float) (PANEL_W - 1);
+            context.fill(panelX + i, panelY, panelX + i + 1, panelY + 2, VesperTheme.blend(start, end, t));
+        }
+    }
+
+    private void drawRowStates(DrawContext context, Theme theme, int mouseX, int mouseY) {
+        int hoverColor = VesperTheme.hover(theme);
+        int featureY = panelY + 28;
+        int featureIndex = 0;
+        for (String ignored : featureButtons.keySet()) {
+            int y = featureY + featureIndex * 20;
+            if (mouseX >= panelX + 8 && mouseX <= panelX + 136 && mouseY >= y && mouseY <= y + 18) {
+                context.drawBorder(panelX + 7, y - 1, 130, 20, hoverColor);
+            }
+            featureIndex++;
+        }
+        int keyY = panelY + 28;
+        int keyIndex = 0;
+        for (String action : keyButtons.keySet()) {
+            int y = keyY + keyIndex * 20;
+            if (action.equals(rebindingAction)) {
+                context.fill(panelX + 142, y, panelX + 144, y + 18, VesperTheme.selection(theme));
+                context.drawBorder(panelX + 145, y - 1, 278, 20, VesperTheme.focus(theme));
+            } else if (mouseX >= panelX + 146 && mouseX <= panelX + 422
+                    && mouseY >= y && mouseY <= y + 18) {
+                context.drawBorder(panelX + 145, y - 1, 278, 20, hoverColor);
+            }
+            keyIndex++;
         }
     }
 

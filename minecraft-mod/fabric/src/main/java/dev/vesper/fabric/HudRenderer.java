@@ -3,6 +3,7 @@ package dev.vesper.fabric;
 import dev.vesper.sync.HudElement;
 import dev.vesper.sync.Ids;
 import dev.vesper.sync.Rgba;
+import dev.vesper.sync.Theme;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
@@ -207,12 +208,13 @@ public final class HudRenderer {
         Layout layout = computeLayout(client, element, text);
         drawWithLayout(context, client, element, layout, alphaMul);
         if (selected) {
+            Theme theme = mod.config().theme();
             context.drawBorder(
                     Math.round(layout.boxX) - 1,
                     Math.round(layout.boxY) - 1,
                     Math.round(layout.boxW) + 2,
                     Math.round(layout.boxH) + 2,
-                    0xFF22D3EE
+                    VesperTheme.focus(theme)
             );
         }
     }
