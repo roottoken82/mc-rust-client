@@ -12,7 +12,7 @@ use std::path::Path;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::{CoreError, Result};
+use crate::{CoreError, Result, theme::Theme};
 
 /// Current on-disk schema version. Bump on any breaking change and add a
 /// migration for the previous version on both sides.
@@ -403,58 +403,6 @@ impl Default for GraphicsSettings {
     }
 }
 
-/// Theme colors (hex strings, `#rrggbb`). Kept as strings so the Java side can
-/// render them directly without parsing.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct ThemeSettings {
-    pub background: String,
-    pub surface: String,
-    pub primary: String,
-    pub accent: String,
-    pub text: String,
-    pub text_secondary: String,
-}
-
-impl<'de> Deserialize<'de> for ThemeSettings {
-    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        #[derive(Deserialize)]
-        struct Repr {
-            background: Option<String>,
-            surface: Option<String>,
-            primary: Option<String>,
-            accent: Option<String>,
-            text: Option<String>,
-            text_secondary: Option<String>,
-        }
-        let repr = Repr::deserialize(deserializer)?;
-        let default = ThemeSettings::default();
-        Ok(ThemeSettings {
-            background: repr.background.unwrap_or(default.background),
-            surface: repr.surface.unwrap_or(default.surface),
-            primary: repr.primary.unwrap_or(default.primary),
-            accent: repr.accent.unwrap_or(default.accent),
-            text: repr.text.unwrap_or(default.text),
-            text_secondary: repr.text_secondary.unwrap_or(default.text_secondary),
-        })
-    }
-}
-
-impl Default for ThemeSettings {
-    fn default() -> Self {
-        Self {
-            background: "#10121B".to_string(),
-            surface: "#191D2B".to_string(),
-            primary: "#8B5CF6".to_string(),
-            accent: "#22D3EE".to_string(),
-            text: "#F1F5F9".to_string(),
-            text_secondary: "#94A3B8".to_string(),
-        }
-    }
-}
-
 /// The full exchange payload. Writers always emit a complete document.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SyncPayload {
@@ -469,7 +417,7 @@ pub struct SyncPayload {
     /// feature id → state.
     pub features: BTreeMap<String, FeatureState>,
     pub graphics: GraphicsSettings,
-    pub theme: ThemeSettings,
+    pub theme: Theme,
 }
 
 impl<'de> Deserialize<'de> for SyncPayload {
@@ -486,7 +434,7 @@ impl<'de> Deserialize<'de> for SyncPayload {
             hud: Option<BTreeMap<String, Option<HudElement>>>,
             features: Option<BTreeMap<String, Option<FeatureState>>>,
             graphics: Option<GraphicsSettings>,
-            theme: Option<ThemeSettings>,
+            theme: Option<Theme>,
         }
         let repr = Repr::deserialize(deserializer)?;
         let default = SyncPayload::new(Writer::Launcher);
@@ -553,7 +501,7 @@ impl SyncPayload {
             hud: BTreeMap::new(),
             features: BTreeMap::new(),
             graphics: GraphicsSettings::default(),
-            theme: ThemeSettings::default(),
+            theme: Theme::default(),
         }
     }
 
@@ -791,7 +739,8 @@ mod tests {
         assert_eq!(payload.features["cps"], FeatureState::default());
         assert_eq!(payload.graphics.fps_limit, 0);
         assert_eq!(payload.graphics.render_distance_multiplier, 1.0);
-        assert_eq!(payload.theme.accent, "#22D3EE");
+        assert_eq!(payload.theme.id, "classic");
+        assert_eq!(payload.theme.colors.accent_start, "#F01425");
 
         let _ = std::fs::remove_dir_all(&dir);
     }
