@@ -52,6 +52,12 @@ pub enum DownloadError {
     InvalidChecksum(String),
     #[error("resumable download of {url} lacks Content-Length")]
     NoContentLength { url: String },
+    #[error("incomplete download for {url}: expected {expected} bytes, got {actual}")]
+    Incomplete {
+        url: String,
+        expected: u64,
+        actual: u64,
+    },
 }
 
 /// A file integrity checksum.
@@ -172,41 +178,53 @@ impl DownloadManager {
             0
         };
 
-        let mut request = self.client.get(req.url.clone());
-        if existing > 0 {
-            request = request.header(RANGE, format!("bytes={existing}-"));
-        }
-        let response = request
-            .send()
-            .await
-            .map_err(|source| DownloadError::Request {
-                url: url_text.clone(),
-                source,
-            })?;
-        let status = response.status();
-
-        let (append, start, total) = if existing > 0
-            && status == reqwest::StatusCode::PARTIAL_CONTENT
-        {
-            let range_total = response
-                .headers()
-                .get(CONTENT_RANGE)
-                .and_then(|value| value.to_str().ok())
-                .and_then(parse_content_range_total);
-            let total = range_total.or_else(|| response.content_length().map(|len| existing + len));
-            if total.is_none() {
-                return Err(DownloadError::NoContentLength { url: url_text });
+        let mut attempt_resume = existing > 0;
+        let (response, append, start, total) = loop {
+            let mut request = self.client.get(req.url.clone());
+            if attempt_resume {
+                request = request.header(RANGE, format!("bytes={existing}-"));
             }
-            (true, existing, total)
-        } else if status.is_success() {
-            // Either a fresh download, or the server ignored the Range header.
-            (false, 0, response.content_length())
-        } else {
+            let response = request
+                .send()
+                .await
+                .map_err(|source| DownloadError::Request {
+                    url: url_text.clone(),
+                    source,
+                })?;
+            let status = response.status();
+
+            if attempt_resume && status == reqwest::StatusCode::PARTIAL_CONTENT {
+                let parsed = response
+                    .headers()
+                    .get(CONTENT_RANGE)
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(parse_content_range);
+                match parsed {
+                    Some(range) if range.start == existing && range.total.is_some() => {
+                        let total = range.total.unwrap_or_default();
+                        break (response, true, existing, Some(total));
+                    }
+                    _ => {
+                        // The server answered a different range; re-request in full.
+                        attempt_resume = false;
+                        continue;
+                    }
+                }
+            }
+            if attempt_resume && status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+                attempt_resume = false;
+                continue;
+            }
+            if status.is_success() {
+                // Either a fresh download, or the server ignored the Range header.
+                let content_length = response.content_length();
+                break (response, false, 0, content_length);
+            }
             let status_code = status.as_u16();
             let message = response.text().await.unwrap_or_default();
             return Err(DownloadError::Http {
                 status: status_code,
-                url: url_text,
+                url: url_text.clone(),
                 message,
             });
         };
@@ -243,6 +261,17 @@ impl DownloadManager {
             .map_err(|source| io_error(&part, source))?;
         drop(file);
 
+        if let Some(total) = total {
+            if downloaded != total {
+                let _ = tokio::fs::remove_file(&part).await;
+                return Err(DownloadError::Incomplete {
+                    url: url_text.clone(),
+                    expected: total,
+                    actual: downloaded,
+                });
+            }
+        }
+
         if let Some(checksum) = &req.checksum {
             let expected = validate_checksum(checksum)?;
             let actual = hash_for_checksum(&part, checksum)?;
@@ -257,14 +286,24 @@ impl DownloadManager {
         }
 
         if let Err(source) = tokio::fs::rename(&part, &req.dest).await {
-            // Windows does not replace an existing destination atomically.
+            // Windows does not replace an existing destination atomically:
+            // move the old file aside, install the new one, then clean up.
             if tokio::fs::try_exists(&req.dest).await.unwrap_or(false) {
-                tokio::fs::remove_file(&req.dest)
+                let backup = backup_path(&req.dest);
+                remove_if_exists(&backup).await?;
+                tokio::fs::rename(&req.dest, &backup)
                     .await
                     .map_err(|err| io_error(&req.dest, err))?;
-                tokio::fs::rename(&part, &req.dest)
-                    .await
-                    .map_err(|err| io_error(&req.dest, err))?;
+                match tokio::fs::rename(&part, &req.dest).await {
+                    Ok(()) => {
+                        let _ = tokio::fs::remove_file(&backup).await;
+                    }
+                    Err(err) => {
+                        // Best effort restore of the previous destination.
+                        let _ = tokio::fs::rename(&backup, &req.dest).await;
+                        return Err(io_error(&req.dest, err));
+                    }
+                }
             } else {
                 return Err(io_error(&req.dest, source));
             }
@@ -297,6 +336,12 @@ fn part_path(dest: &Path) -> PathBuf {
     PathBuf::from(raw)
 }
 
+fn backup_path(dest: &Path) -> PathBuf {
+    let mut raw = dest.as_os_str().to_os_string();
+    raw.push(format!(".bak-{}", std::process::id()));
+    PathBuf::from(raw)
+}
+
 async fn remove_if_exists(path: &Path) -> Result<()> {
     match tokio::fs::remove_file(path).await {
         Ok(()) => Ok(()),
@@ -312,12 +357,36 @@ fn io_error(path: &Path, source: std::io::Error) -> DownloadError {
     }
 }
 
-fn parse_content_range_total(value: &str) -> Option<u64> {
-    let (_, total) = value.rsplit_once('/')?;
-    if total == "*" {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ContentRange {
+    start: u64,
+    end: u64,
+    total: Option<u64>,
+}
+
+fn parse_content_range(value: &str) -> Option<ContentRange> {
+    let value = value.trim();
+    let (unit, rest) = value.split_once(' ')?;
+    if !unit.eq_ignore_ascii_case("bytes") {
         return None;
     }
-    total.trim().parse().ok()
+    let (range, total) = rest.trim().split_once('/')?;
+    let (start, end) = range.trim().split_once('-')?;
+    let start: u64 = start.trim().parse().ok()?;
+    let end: u64 = end.trim().parse().ok()?;
+    if end < start {
+        return None;
+    }
+    let total = match total.trim() {
+        "*" => None,
+        raw => Some(raw.parse::<u64>().ok()?),
+    };
+    if let Some(total) = total {
+        if total == 0 || end >= total {
+            return None;
+        }
+    }
+    Some(ContentRange { start, end, total })
 }
 
 fn validate_checksum(checksum: &Checksum) -> Result<&str> {
@@ -513,6 +582,113 @@ mod tests {
         assert!(matches!(err, DownloadError::ChecksumMismatch { .. }));
         assert!(!dest.exists());
         assert!(!part_path(&dest).exists());
+    }
+
+    #[test]
+    fn content_range_parses_start_end_total() {
+        assert_eq!(
+            parse_content_range("bytes 10-19/26"),
+            Some(ContentRange {
+                start: 10,
+                end: 19,
+                total: Some(26)
+            })
+        );
+        assert_eq!(
+            parse_content_range("bytes 0-0/1"),
+            Some(ContentRange {
+                start: 0,
+                end: 0,
+                total: Some(1)
+            })
+        );
+        assert_eq!(
+            parse_content_range("bytes 0-3/*"),
+            Some(ContentRange {
+                start: 0,
+                end: 3,
+                total: None
+            })
+        );
+        assert!(parse_content_range("items 0-1/2").is_none());
+        assert!(parse_content_range("bytes 5-2/10").is_none());
+        assert!(parse_content_range("bytes 0-10/10").is_none());
+        assert!(parse_content_range("garbage").is_none());
+    }
+
+    #[tokio::test]
+    async fn resume_mismatched_start_restarts_from_scratch() {
+        let dir = TempDir::new();
+        let dest = dir.path().join("mismatch.bin");
+        let body = b"0123456789abcdefghijklmnopqrstuvwxyz".to_vec();
+        std::fs::write(part_path(&dest), b"stale-part").expect("seed part");
+        let full_body = body.clone();
+        let full_len = body.len();
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = thread::spawn(move || {
+            let mut requests = Vec::new();
+            for attempt in 0..2 {
+                let (mut stream, _) = listener.accept().expect("accept");
+                let mut buf = [0u8; 1024];
+                let n = stream.read(&mut buf).expect("read");
+                requests.push(String::from_utf8_lossy(&buf[..n]).into_owned());
+                let response = if attempt == 0 {
+                    // Wrong range start relative to the existing .part.
+                    b"HTTP/1.1 206 Partial Content\r\nContent-Length: 0\r\nContent-Range: bytes 0-0/36\r\nConnection: close\r\n\r\n".to_vec()
+                } else {
+                    let mut r = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {full_len}\r\nConnection: close\r\n\r\n"
+                    )
+                    .into_bytes();
+                    r.extend_from_slice(&full_body);
+                    r
+                };
+                stream.write_all(&response).expect("write");
+            }
+            requests
+        });
+        let url = Url::parse(&format!("http://{addr}/mismatch.bin")).expect("url");
+        let manager = DownloadManager::new().expect("manager");
+        let request = DownloadRequest {
+            url,
+            dest: dest.clone(),
+            checksum: None,
+            resume: true,
+        };
+        manager.download(&request, |_| {}).await.expect("download");
+        let requests = server.join().expect("server");
+        assert!(requests[0].to_ascii_lowercase().contains("range: bytes=10-"));
+        assert!(!requests[1].to_ascii_lowercase().contains("range:"));
+        assert_eq!(std::fs::read(&dest).expect("dest"), body);
+    }
+
+    #[tokio::test]
+    async fn resume_rejects_incomplete_body() {
+        let dir = TempDir::new();
+        let dest = dir.path().join("short.bin");
+        let body = b"0123456789abcdefghijklmnopqrstuvwxyz".to_vec();
+        let prefix_len = 10usize;
+        std::fs::write(part_path(&dest), &body[..prefix_len]).expect("seed part");
+        let (url, _server) = serve_once(Vec::new(), move |_request| {
+            let mut response = b"HTTP/1.1 206 Partial Content\r\nContent-Length: 5\r\nContent-Range: bytes 10-14/36\r\nConnection: close\r\n\r\n".to_vec();
+            response.extend_from_slice(b"short");
+            response
+        });
+        let manager = DownloadManager::new().expect("manager");
+        let request = DownloadRequest {
+            url,
+            dest: dest.clone(),
+            checksum: None,
+            resume: true,
+        };
+        let err = manager
+            .download(&request, |_| {})
+            .await
+            .expect_err("incomplete download");
+        assert!(matches!(err, DownloadError::Incomplete { .. }));
+        assert!(!dest.exists());
     }
 
     #[tokio::test]

@@ -47,6 +47,8 @@ pub enum MinecraftError {
     Url(#[from] url::ParseError),
     #[error("invalid library name `{0}`")]
     InvalidLibraryName(String),
+    #[error("invalid library path `{0}`")]
+    InvalidLibraryPath(String),
     #[error("I/O error at {path}: {source}")]
     Io {
         path: String,
@@ -354,7 +356,7 @@ impl VersionDetails {
         }
         std::fs::create_dir_all(natives_dir).map_err(|source| io_error(natives_dir, source))?;
         for library in native_libs {
-            let jar_path = libraries_dir.join(&library.path);
+            let jar_path = library_join(libraries_dir, &library.path)?;
             let file = File::open(&jar_path).map_err(|source| io_error(&jar_path, source))?;
             let mut archive =
                 zip::ZipArchive::new(file).map_err(|err| archive_error(&jar_path, &err))?;
@@ -447,6 +449,9 @@ pub struct LaunchContext {
 /// Build the `java` command that starts the game. Callers spawn it via
 /// `platform::spawn_detached`.
 pub fn build_launch_command(ctx: &LaunchContext, version: &VersionDetails) -> Result<Command> {
+    for library in &version.libraries {
+        validate_library_path(&library.path)?;
+    }
     version.extract_natives(&ctx.libraries_dir, &ctx.natives_dir)?;
 
     let classpath = version.classpath(ctx);
@@ -570,7 +575,7 @@ fn resolve_libraries(libraries: &[Library]) -> Result<Vec<ResolvedLibrary>> {
         if let Some(artifact) = artifact {
             resolved.push(resolved_from_artifact(library, artifact, None, None)?);
         } else if classifier.is_none() {
-            let path = library_path(&library.name)?;
+            let path = validate_library_path(&library_path(&library.name)?)?;
             let url = library_base_url(library, &path);
             resolved.push(ResolvedLibrary {
                 name: library.name.clone(),
@@ -602,7 +607,7 @@ fn resolve_libraries(libraries: &[Library]) -> Result<Vec<ResolvedLibrary>> {
                     Some(&classifier),
                 )?);
             } else {
-                let path = maven_classifier_path(&library.name, &classifier)?;
+                let path = validate_library_path(&maven_classifier_path(&library.name, &classifier)?)?;
                 let url = library_base_url(library, &path);
                 resolved.push(ResolvedLibrary {
                     name: library.name.clone(),
@@ -651,6 +656,7 @@ fn resolved_from_artifact(
             None => library_path(&library.name)?,
         },
     };
+    let path = validate_library_path(&path)?;
     Ok(ResolvedLibrary {
         name: library.name.clone(),
         path,
@@ -748,6 +754,43 @@ fn is_excluded(name: &str, excludes: &[String]) -> bool {
     excludes
         .iter()
         .any(|prefix| !prefix.is_empty() && name.starts_with(prefix))
+}
+
+/// Validate a library relative path and ensure it cannot escape the libraries dir.
+fn validate_library_path(rel: &Path) -> Result<PathBuf> {
+    let raw = rel.as_os_str().to_string_lossy();
+    if raw.is_empty() || raw.contains('\0') {
+        return Err(MinecraftError::InvalidLibraryPath(raw.into_owned()));
+    }
+    let normalized = raw.replace('\\', "/");
+    if normalized.starts_with('/') || normalized.contains(':') {
+        return Err(MinecraftError::InvalidLibraryPath(raw.into_owned()));
+    }
+    let mut clean = PathBuf::new();
+    for part in normalized.split('/') {
+        if part.is_empty() || part == "." {
+            continue;
+        }
+        if part == ".." {
+            return Err(MinecraftError::InvalidLibraryPath(raw.into_owned()));
+        }
+        clean.push(part);
+    }
+    if clean.as_os_str().is_empty() {
+        return Err(MinecraftError::InvalidLibraryPath(raw.into_owned()));
+    }
+    Ok(clean)
+}
+
+fn library_join(libraries_dir: &Path, rel: &Path) -> Result<PathBuf> {
+    let clean = validate_library_path(rel)?;
+    let joined = libraries_dir.join(&clean);
+    if !joined.starts_with(libraries_dir) {
+        return Err(MinecraftError::InvalidLibraryPath(
+            rel.display().to_string(),
+        ));
+    }
+    Ok(joined)
 }
 
 fn io_error(path: &Path, source: std::io::Error) -> MinecraftError {
@@ -1102,6 +1145,51 @@ mod tests {
             .expect("main class");
         assert!(args[main_index..].contains(&"--username".to_string()));
         assert!(args[main_index..].contains(&"Steve".to_string()));
+    }
+
+    #[test]
+    fn library_paths_reject_traversal_and_absolute_components() {
+        assert!(validate_library_path(Path::new("com/example/a.jar")).is_ok());
+        for bad in [
+            "",
+            "/etc/passwd",
+            "../escape.jar",
+            "com/../../escape.jar",
+            "C:\\Windows\\evil.jar",
+            "\\\\server\\share\\evil.jar",
+        ] {
+            assert!(
+                matches!(
+                    validate_library_path(Path::new(bad)),
+                    Err(MinecraftError::InvalidLibraryPath(_))
+                ),
+                "expected `{bad}` to be rejected"
+            );
+        }
+        let root = TempDir::new();
+        let libraries_dir = root.path().join("libraries");
+        assert!(library_join(&libraries_dir, Path::new("com/example/a.jar")).is_ok());
+        assert!(library_join(&libraries_dir, Path::new("../a.jar")).is_err());
+    }
+
+    #[test]
+    fn library_resolution_rejects_traversal_in_artifact_path() {
+        let json: Library = serde_json::from_str(
+            r#"{
+                "name": "com.example:evil:1.0",
+                "downloads": {
+                    "artifact": {
+                        "path": "../../evil.jar",
+                        "sha1": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "size": 1,
+                        "url": "https://example.invalid/evil.jar"
+                    }
+                }
+            }"#,
+        )
+        .expect("parse library");
+        let err = resolve_libraries(&[json]).unwrap_err();
+        assert!(matches!(err, MinecraftError::InvalidLibraryPath(_)));
     }
 
     #[test]

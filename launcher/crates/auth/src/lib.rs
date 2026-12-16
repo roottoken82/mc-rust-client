@@ -4,6 +4,7 @@
 //! CONTRACT: public surface used by the app. Tokens are never logged; the
 //! store encrypts with a machine key or an optional passphrase.
 
+use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::num::NonZeroU32;
@@ -51,7 +52,7 @@ pub enum AuthError {
 }
 
 /// A completed login for one Minecraft account.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Account {
     /// Minecraft UUID (no dashes).
     pub uuid: String,
@@ -61,6 +62,19 @@ pub struct Account {
     pub refresh_token: String,
     pub xuid: String,
     pub expires_at: DateTime<Utc>,
+}
+
+impl fmt::Debug for Account {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Account")
+            .field("uuid", &self.uuid)
+            .field("username", &self.username)
+            .field("access_token", &"<redacted>")
+            .field("refresh_token", &"<redacted>")
+            .field("xuid", &self.xuid)
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
 }
 
 impl Account {
@@ -92,10 +106,19 @@ pub enum PollResult {
 }
 
 /// Persisted account state (accounts + which one is active).
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct AccountStore {
     pub accounts: Vec<Account>,
     pub active: Option<String>,
+}
+
+impl fmt::Debug for AccountStore {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AccountStore")
+            .field("accounts", &self.accounts)
+            .field("active", &self.active)
+            .finish()
+    }
 }
 
 /// Storage abstraction for accounts. Implementations encrypt at rest.
@@ -117,12 +140,15 @@ enum StoreKeySource {
 }
 
 const STORE_MAGIC: &[u8; 8] = b"VSPRAUTH";
-const STORE_VERSION: u8 = 1;
+const STORE_VERSION: u8 = 2;
+const STORE_VERSION_LEGACY: u8 = 1;
 const MODE_MACHINE: u8 = 0;
 const MODE_PASSPHRASE: u8 = 1;
 const KEY_LEN: usize = 32;
 const SALT_LEN: usize = 16;
-const PBKDF2_ITERATIONS: u32 = 100_000;
+const KDF_PARAMS_LEN: usize = 4;
+const PBKDF2_ITERATIONS: u32 = 600_000;
+const LEGACY_PBKDF2_ITERATIONS: u32 = 100_000;
 const MACHINE_KEY_FILE: &str = ".vesper-auth.key";
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -260,9 +286,14 @@ fn make_aead_key(key_bytes: [u8; KEY_LEN]) -> Result<LessSafeKey> {
     Ok(LessSafeKey::new(unbound))
 }
 
-fn derive_passphrase_key(passphrase: &[u8], salt: &[u8; SALT_LEN]) -> Result<LessSafeKey> {
+fn derive_passphrase_key(
+    passphrase: &[u8],
+    salt: &[u8; SALT_LEN],
+    iterations: u32,
+) -> Result<LessSafeKey> {
     let mut key_bytes = [0u8; KEY_LEN];
-    let iterations = NonZeroU32::new(PBKDF2_ITERATIONS).expect("nonzero pbkdf2 iterations");
+    let iterations = NonZeroU32::new(iterations)
+        .ok_or_else(|| AuthError::Store("invalid PBKDF2 iteration count 0".to_string()))?;
     pbkdf2::derive(
         pbkdf2::PBKDF2_HMAC_SHA256,
         iterations,
@@ -369,13 +400,30 @@ impl TokenStore for FileTokenStore {
             ));
         }
         let version = data[STORE_MAGIC.len()];
-        if version != STORE_VERSION {
+        if version != STORE_VERSION && version != STORE_VERSION_LEGACY {
             return Err(AuthError::Store(format!(
                 "unsupported token store version {version}"
             )));
         }
         let mode = data[STORE_MAGIC.len() + 1];
         let mut pos = header_len;
+        let iterations = if version >= STORE_VERSION {
+            if data.len() < pos + KDF_PARAMS_LEN {
+                return Err(AuthError::Store(
+                    "token store file is truncated".to_string(),
+                ));
+            }
+            let raw = u32::from_be_bytes([
+                data[pos],
+                data[pos + 1],
+                data[pos + 2],
+                data[pos + 3],
+            ]);
+            pos += KDF_PARAMS_LEN;
+            raw
+        } else {
+            LEGACY_PBKDF2_ITERATIONS
+        };
 
         let key = match mode {
             MODE_MACHINE => {
@@ -400,7 +448,7 @@ impl TokenStore for FileTokenStore {
                 let mut salt = [0u8; SALT_LEN];
                 salt.copy_from_slice(&data[pos..pos + SALT_LEN]);
                 pos += SALT_LEN;
-                derive_passphrase_key(passphrase, &salt)?
+                derive_passphrase_key(passphrase, &salt, iterations)?
             }
             other => {
                 return Err(AuthError::Store(format!(
@@ -434,21 +482,24 @@ impl TokenStore for FileTokenStore {
 
     fn save(&self, store: &AccountStore) -> Result<()> {
         let plaintext = serde_json::to_vec(store)?;
-        let mut header = Vec::with_capacity(STORE_MAGIC.len() + 2 + SALT_LEN);
+        let mut header =
+            Vec::with_capacity(STORE_MAGIC.len() + 2 + KDF_PARAMS_LEN + SALT_LEN);
         header.extend_from_slice(STORE_MAGIC);
         header.push(STORE_VERSION);
 
         let key = match &self.key_source {
             StoreKeySource::Machine => {
                 header.push(MODE_MACHINE);
+                header.extend_from_slice(&0u32.to_be_bytes());
                 make_aead_key(self.load_or_create_machine_key()?)?
             }
             StoreKeySource::Passphrase(passphrase) => {
                 header.push(MODE_PASSPHRASE);
+                header.extend_from_slice(&PBKDF2_ITERATIONS.to_be_bytes());
                 let mut salt = [0u8; SALT_LEN];
                 random_bytes(&mut salt)?;
                 header.extend_from_slice(&salt);
-                derive_passphrase_key(passphrase, &salt)?
+                derive_passphrase_key(passphrase, &salt, PBKDF2_ITERATIONS)?
             }
         };
 
@@ -1101,6 +1152,16 @@ mod tests {
             !raw.windows(b"super-secret".len())
                 .any(|w| w == b"super-secret")
         );
+        assert!(PBKDF2_ITERATIONS >= 600_000);
+        assert_eq!(raw[STORE_MAGIC.len()], STORE_VERSION);
+        assert_eq!(raw[STORE_MAGIC.len() + 1], MODE_PASSPHRASE);
+        let stored_iterations = u32::from_be_bytes([
+            raw[STORE_MAGIC.len() + 2],
+            raw[STORE_MAGIC.len() + 3],
+            raw[STORE_MAGIC.len() + 4],
+            raw[STORE_MAGIC.len() + 5],
+        ]);
+        assert_eq!(stored_iterations, PBKDF2_ITERATIONS);
 
         let wrong = FileTokenStore::with_passphrase(path.clone(), "wrong passphrase").unwrap();
         let err = wrong.load().unwrap_err();
@@ -1121,6 +1182,53 @@ mod tests {
         store.save(&sample_store()).unwrap();
         fs::remove_file(dir.path.join(MACHINE_KEY_FILE)).unwrap();
         assert!(matches!(store.load().unwrap_err(), AuthError::Store(_)));
+    }
+
+    #[test]
+    fn debug_output_redacts_tokens() {
+        let account = sample_account("0123456789abcdef0123456789abcdef");
+        let debug = format!("{account:?}");
+        assert!(!debug.contains("super-secret-access-token"), "{debug}");
+        assert!(!debug.contains("super-secret-refresh-token"), "{debug}");
+        assert!(debug.contains("Player"), "{debug}");
+        assert!(debug.contains("<redacted>"), "{debug}");
+
+        let store = sample_store();
+        let debug = format!("{store:?}");
+        assert!(!debug.contains("super-secret-access-token"), "{debug}");
+        assert!(!debug.contains("super-secret-refresh-token"), "{debug}");
+        assert!(debug.contains("<redacted>"), "{debug}");
+    }
+
+    #[test]
+    fn legacy_v1_passphrase_store_still_loads() {
+        let dir = TempDir::new("legacy");
+        let path = dir.path.join("accounts.enc");
+        let payload = sample_store();
+        let plaintext = serde_json::to_vec(&payload).unwrap();
+        let passphrase = b"legacy passphrase";
+        let salt = [7u8; SALT_LEN];
+        let header_len = STORE_MAGIC.len() + 2 + SALT_LEN;
+        let mut header = Vec::with_capacity(header_len);
+        header.extend_from_slice(STORE_MAGIC);
+        header.push(STORE_VERSION_LEGACY);
+        header.push(MODE_PASSPHRASE);
+        header.extend_from_slice(&salt);
+        let key =
+            derive_passphrase_key(passphrase, &salt, LEGACY_PBKDF2_ITERATIONS).unwrap();
+        let nonce_bytes = [9u8; aead::NONCE_LEN];
+        let nonce = Nonce::assume_unique_for_key(nonce_bytes);
+        let mut in_out = plaintext;
+        key.seal_in_place_append_tag(nonce, Aad::from(&header), &mut in_out)
+            .unwrap();
+        let mut out = header;
+        out.extend_from_slice(&nonce_bytes);
+        out.extend_from_slice(&in_out);
+        fs::write(&path, out).unwrap();
+
+        let store = FileTokenStore::with_passphrase(path, "legacy passphrase").unwrap();
+        let loaded = store.load().unwrap();
+        assert_eq!(loaded.accounts[0].access_token, "super-secret-access-token");
     }
 
     #[test]

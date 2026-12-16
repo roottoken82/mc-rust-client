@@ -39,6 +39,10 @@ pub enum ModpacksError {
     Zip(String),
     #[error("unsafe archive entry `{0}` (path traversal)")]
     PathTraversal(String),
+    #[error("archive entry `{0}` is missing a SHA-1 checksum")]
+    MissingChecksum(String),
+    #[error("refusing non-HTTPS download URL `{0}`")]
+    InsecureDownload(String),
     #[error("project `{0}` not found on Modrinth")]
     ProjectNotFound(String),
     #[error("no compatible version of `{0}` found")]
@@ -368,12 +372,20 @@ pub async fn install_mrpack(
         let url_str = file.downloads.first().ok_or_else(|| {
             ModpacksError::Zip(format!("file `{}` declares no download URL", file.path))
         })?;
+        let sha1 = file
+            .hashes
+            .get("sha1")
+            .map(|value| value.trim())
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| ModpacksError::MissingChecksum(file.path.clone()))?;
         let url = Url::parse(url_str)?;
-        let checksum = file.hashes.get("sha1").cloned().map(Checksum::Sha1);
+        if url.scheme() != "https" {
+            return Err(ModpacksError::InsecureDownload(url_str.clone()));
+        }
         let request = DownloadRequest {
             url,
             dest: target,
-            checksum,
+            checksum: Some(Checksum::Sha1(sha1.to_string())),
             resume: false,
         };
         downloader.download(&request, |_| {}).await?;
@@ -416,6 +428,16 @@ fn safe_relative_path(name: &str) -> Option<PathBuf> {
         if part == ".." || part.contains(':') {
             return None;
         }
+        if part.ends_with('.') || part.ends_with(' ') {
+            return None;
+        }
+        let trimmed = part.trim_matches(|c| c == '.' || c == ' ');
+        if trimmed.is_empty() || trimmed == ".." {
+            return None;
+        }
+        if is_windows_reserved_name(part) {
+            return None;
+        }
         out.push(part);
     }
     if out.as_os_str().is_empty() {
@@ -423,6 +445,22 @@ fn safe_relative_path(name: &str) -> Option<PathBuf> {
     } else {
         Some(out)
     }
+}
+
+fn is_windows_reserved_name(component: &str) -> bool {
+    let stem = component
+        .split('.')
+        .next()
+        .unwrap_or(component)
+        .trim_end_matches(' ')
+        .to_ascii_uppercase();
+    if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
+        return true;
+    }
+    let bytes = stem.as_bytes();
+    bytes.len() == 4
+        && (stem.starts_with("COM") || stem.starts_with("LPT"))
+        && matches!(bytes[3], b'1'..=b'9')
 }
 
 fn write_zip_entry<R: Read>(
@@ -631,6 +669,93 @@ mod tests {
             ModpacksError::PathTraversal(name) if name == "../escape.txt"
         ));
         assert!(!dir.join("escape.txt").exists());
+
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn safe_relative_path_rejects_windows_reserved_and_trailing_chars() {
+        for bad in [
+            "CON",
+            "con.txt",
+            "NUL",
+            "PRN.log",
+            "AUX",
+            "COM1",
+            "com9.jar",
+            "LPT1",
+            "lpt9.log",
+            "file.",
+            "file ",
+            "dir/file. /x",
+            "...",
+            "a/.../b",
+            "C:evil",
+        ] {
+            assert!(
+                safe_relative_path(bad).is_none(),
+                "expected `{bad}` to be rejected"
+            );
+        }
+        assert!(safe_relative_path("mods/converter.jar").is_some());
+        assert!(safe_relative_path("mods/com10.jar").is_some());
+        assert!(safe_relative_path("config/settings.txt").is_some());
+    }
+
+    #[tokio::test]
+    async fn install_mrpack_requires_sha1_checksum() {
+        let dir = temp_dir("missing-sha1");
+        let archive = dir.join("pack.mrpack");
+        let index = br#"{
+            "formatVersion": 1,
+            "game": "minecraft",
+            "versionId": "1.0.0",
+            "name": "Unverified Pack",
+            "files": [{
+                "path": "mods/example.jar",
+                "hashes": {},
+                "downloads": ["https://example.invalid/example.jar"],
+                "fileSize": 1
+            }],
+            "dependencies": {"minecraft": "1.20.1"}
+        }"#;
+        build_zip(&archive, &[("index.json", index)]);
+        let dest = dir.join("instance");
+        let downloader = DownloadManager::with_client(reqwest::Client::new());
+
+        let err = install_mrpack(&archive, &dest, &downloader)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ModpacksError::MissingChecksum(_)));
+
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn install_mrpack_rejects_non_https_downloads() {
+        let dir = temp_dir("insecure-url");
+        let archive = dir.join("pack.mrpack");
+        let index = br#"{
+            "formatVersion": 1,
+            "game": "minecraft",
+            "versionId": "1.0.0",
+            "name": "Insecure Pack",
+            "files": [{
+                "path": "mods/example.jar",
+                "hashes": {"sha1": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+                "downloads": ["http://example.invalid/example.jar"],
+                "fileSize": 1
+            }],
+            "dependencies": {"minecraft": "1.20.1"}
+        }"#;
+        build_zip(&archive, &[("index.json", index)]);
+        let dest = dir.join("instance");
+        let downloader = DownloadManager::with_client(reqwest::Client::new());
+
+        let err = install_mrpack(&archive, &dest, &downloader)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ModpacksError::InsecureDownload(_)));
 
         std::fs::remove_dir_all(dir).unwrap();
     }
