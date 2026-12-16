@@ -33,6 +33,7 @@ Legend: ✅ BESTANDEN · ❌ FEHLGESCHLAGEN · ⛔ BLOCKIERT · ➖ NICHT GETEST
 | Date | Build | Commit | OS | Passed | Failed | Blocked | Notes |
 |------|-------|--------|----|--------|--------|---------|-------|
 | 2026-12-16 | debug `launcher/target/debug/vesper` | `c77b51b` | Fedora 44 WSL (WSLg) | 3 | 0 | 4 | Steps 1-6 + scroll/Open Profiles; X11/Xwayland backend forced; 1 open layout bug (#1) |
+| 2026-12-17 | release `launcher/target/release/vesper` | `821fc2e` | Fedora 44 WSL (WSLg) | 3 | 0 | 4 | Regression re-test after security fixes (X11/Xwayland forced): Home/Profiles/Settings render and navigate. Bug #1 confirmed fixed at 900×600 — footer (Data path, v0.1.0) visible, sidebar scrolls to Active profile/Account. No regression. Shots `release-821fc2e-*.png` |
 
 ## Bugs
 

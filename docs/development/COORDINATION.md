@@ -14,8 +14,9 @@ Live task/agent/branch tracking. Updated by the tech lead (main session).
 | app GUI | rust-app | deepseek-flash | feat/rust-app | ✅ merged → main | 00e54a5 |
 | Java mod (done) | mod-java | deepseek-flash | main | ✅ merged → main | 01449d3 |
 | GUI QA (computer control) | gui-qa | deepseek-flash | main | ✅ 8 pages render | 47527fe |
-| sidebar footer fix | fix-sidebar | deepseek-flash | fix/sidebar-footer-scroll | 🔄 running | — |
-| security/correctness review | code-review | deepseek-flash | main (read-only) | 🔄 running | — |
+| sidebar footer fix | fix-sidebar | deepseek-flash | fix/sidebar-footer-scroll | ✅ merged → main | fe9328c |
+| security/correctness review | code-review | deepseek-flash | main (read-only) | ✅ findings tracked | 83dd970 |
+| security fixes | security-fix | deepseek-flash | fix/security-review-findings | ✅ merged → main | 610b8a3 |
 
 ## Model verification
 
