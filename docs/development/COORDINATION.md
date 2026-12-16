@@ -7,10 +7,12 @@ Live task/agent/branch tracking. Updated by the tech lead (main session).
 | Launcher foundation (core/storage/profiles/platform) | main | operator model | main | ✅ merged | 9a2860a |
 | Backend contracts (downloads/minecraft/auth/modpacks) | main | operator model | main | ✅ merged | 68eaa66 |
 | Java mod (common/fabric/forge/neoforge) | mod-java | deepseek-flash | main worktree | 🔄 running | — |
-| downloads + minecraft impl | rust-dm | deepseek-flash | feat/rust-downloads-minecraft | 🔄 running | — |
-| auth impl | rust-auth | deepseek-flash | feat/rust-auth | 🔄 running | — |
-| modpacks impl | rust-modpacks | deepseek-flash | feat/rust-modpacks | 🔄 running | — |
+| downloads + minecraft impl | rust-dm | deepseek-flash | feat/rust-downloads-minecraft | ✅ merged → main | 8a166c0 |
+| auth impl | rust-auth | deepseek-flash | feat/rust-auth | ✅ merged → main | 91cd210 |
+| modpacks impl | rust-modpacks | deepseek-flash | feat/rust-modpacks | ✅ merged → main | 9d29c94 |
+| backend integration + dep prune | main | operator model | main | ✅ merged | fe2aa42 |
 | app GUI | rust-app | deepseek-flash | feat/rust-app | 🔄 running | — |
+| GUI QA (computer control) | gui-qa | deepseek-flash | — | ⏳ queued | — |
 
 ## Model verification
 
