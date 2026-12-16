@@ -1,0 +1,29 @@
+[package]
+name = "app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "vesper"
+path = "src/main.rs"
+
+[dependencies]
+vesper_core = { workspace = true }
+storage = { workspace = true }
+profiles = { workspace = true }
+platform = { workspace = true }
+auth = { workspace = true }
+downloads = { workspace = true }
+minecraft = { workspace = true }
+modpacks = { workspace = true }
+thiserror = { workspace = true }
+chrono = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tokio = { workspace = true }
+eframe = "0.38"
+egui = "0.38"
+egui_extras = "0.38"

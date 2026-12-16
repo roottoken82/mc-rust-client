@@ -1,0 +1,34 @@
+# Rust
+target/
+**/*.rs.bk
+Cargo.lock.orig
+
+# Java / Gradle
+minecraft-mod/**/build
+minecraft-mod/**/.gradle
+minecraft-mod/**/out
+.gradle
+build/
+
+# IDE
+.idea
+*.iml
+.vscode
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Secrets — never commit
+*.env
+.env
+.env.*
+secrets/
+*.pem
+*.key
+
+# Local data / scratch
+*.log
+scratch/
+run/
