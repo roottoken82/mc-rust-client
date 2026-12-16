@@ -6,10 +6,11 @@
 //! detected and reported, never silently resolved.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::Path;
-use std::path::PathBuf;
+use std::fs::File;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 
-use downloads::DownloadManager;
+use downloads::{Checksum, DownloadManager, DownloadRequest};
 use serde::Deserialize;
 use thiserror::Error;
 use url::Url;
@@ -48,6 +49,17 @@ pub enum ModpacksError {
     UnsupportedFormat(u32),
     #[error("invalid URL: {0}")]
     Url(#[from] url::ParseError),
+}
+
+fn io_err(path: &Path, source: std::io::Error) -> ModpacksError {
+    ModpacksError::Io {
+        path: path.display().to_string(),
+        source,
+    }
+}
+
+fn zip_err(source: zip::result::ZipError) -> ModpacksError {
+    ModpacksError::Zip(source.to_string())
 }
 
 // ---------------------------------------------------------------------------
@@ -110,27 +122,55 @@ impl ModrinthDownload {
     }
 }
 
+#[derive(Debug, Deserialize)]
+struct SearchResponse {
+    hits: Vec<ModrinthSearchResult>,
+}
+
 pub struct ModrinthClient {
     client: reqwest::Client,
+    base_url: String,
 }
 
 impl ModrinthClient {
     pub fn new(client: reqwest::Client) -> Self {
-        Self { client }
+        Self {
+            client,
+            base_url: MODRINTH_API.to_string(),
+        }
+    }
+
+    /// Build a client against an alternate API base (useful for proxies/tests).
+    pub fn with_base_url(client: reqwest::Client, base_url: impl Into<String>) -> Self {
+        Self {
+            client,
+            base_url: base_url.into().trim_end_matches('/').to_string(),
+        }
     }
 
     /// Search Modrinth for projects (facets: project types mod/modpack).
     pub async fn search(&self, query: &str, limit: usize) -> Result<Vec<ModrinthSearchResult>> {
-        // IMPLEMENT(agent: modpacks)
-        let _ = (query, limit);
-        unimplemented!("search")
+        let mut url = Url::parse(&format!("{}/search", self.base_url))?;
+        let facets = r#"[["project_type:mod"],["project_type:modpack"]]"#;
+        url.query_pairs_mut()
+            .append_pair("query", query)
+            .append_pair("limit", &limit.to_string())
+            .append_pair("facets", facets);
+        let response = self.client.get(url).send().await?.error_for_status()?;
+        let body = response.text().await?;
+        let parsed: SearchResponse = serde_json::from_str(&body)?;
+        Ok(parsed.hits)
     }
 
     /// List versions of a project, newest first.
     pub async fn versions(&self, slug: &str) -> Result<Vec<ModrinthVersion>> {
-        // IMPLEMENT(agent: modpacks)
-        let _ = slug;
-        unimplemented!("versions")
+        let url = Url::parse(&format!("{}/project/{}/version", self.base_url, slug))?;
+        let response = self.client.get(url).send().await?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Err(ModpacksError::ProjectNotFound(slug.to_string()));
+        }
+        let body = response.error_for_status()?.text().await?;
+        Ok(serde_json::from_str(&body)?)
     }
 
     /// Pick the latest version compatible with a game version + loader, and
@@ -141,9 +181,36 @@ impl ModrinthClient {
         game_version: &str,
         loader: &str,
     ) -> Result<ModrinthDownload> {
-        // IMPLEMENT(agent: modpacks)
-        let _ = (slug, game_version, loader);
-        unimplemented!("resolve_download")
+        let loader = loader.trim().to_ascii_lowercase();
+        let versions = self.versions(slug).await?;
+        let version = versions
+            .into_iter()
+            .find(|v| {
+                v.game_versions.iter().any(|g| g == game_version)
+                    && v.loaders
+                        .iter()
+                        .any(|l| l.trim().to_ascii_lowercase() == loader)
+            })
+            .ok_or_else(|| ModpacksError::NoCompatibleVersion(slug.to_string()))?;
+
+        let file = version
+            .files
+            .iter()
+            .find(|f| f.primary)
+            .or_else(|| version.files.first())
+            .ok_or_else(|| ModpacksError::NoCompatibleVersion(slug.to_string()))?;
+
+        Ok(ModrinthDownload {
+            slug: slug.to_string(),
+            title: slug.to_string(),
+            version_id: version.id,
+            version_number: version.version_number,
+            file_name: file.filename.clone(),
+            url: Url::parse(&file.url)?,
+            sha1: file.hashes.get("sha1").cloned(),
+            game_versions: version.game_versions,
+            loaders: version.loaders,
+        })
     }
 }
 
@@ -197,9 +264,78 @@ pub struct MrpackImportResult {
 
 /// Read and parse `index.json` from a `.mrpack` archive.
 pub fn parse_mrpack_index(archive: &Path) -> Result<MrpackIndex> {
-    // IMPLEMENT(agent: modpacks)
-    let _ = archive;
-    unimplemented!("parse_mrpack_index")
+    let file = File::open(archive).map_err(|source| io_err(archive, source))?;
+    let mut zip = zip::ZipArchive::new(file).map_err(zip_err)?;
+    let mut entry = match zip.by_name("index.json") {
+        Ok(entry) => entry,
+        Err(zip::result::ZipError::FileNotFound) => return Err(ModpacksError::MissingIndex),
+        Err(err) => return Err(zip_err(err)),
+    };
+    let mut content = String::new();
+    entry
+        .read_to_string(&mut content)
+        .map_err(|source| io_err(archive, source))?;
+    let index: MrpackIndex = serde_json::from_str(&content)?;
+    if index.format_version != 1 {
+        return Err(ModpacksError::UnsupportedFormat(index.format_version));
+    }
+    Ok(index)
+}
+
+fn detect_loader(dependencies: &BTreeMap<String, String>) -> String {
+    if dependencies.contains_key("fabric-loader") {
+        "fabric".to_string()
+    } else if dependencies.contains_key("forge") {
+        "forge".to_string()
+    } else if dependencies.contains_key("neoforge") {
+        "neoforge".to_string()
+    } else if dependencies.contains_key("quilt-loader") || dependencies.contains_key("quilt") {
+        "quilt".to_string()
+    } else {
+        String::new()
+    }
+}
+
+fn extract_prefix(
+    zip: &mut zip::ZipArchive<File>,
+    prefix: &str,
+    dest: &Path,
+) -> Result<usize> {
+    let mut files = 0;
+    for i in 0..zip.len() {
+        let mut entry = zip.by_index(i).map_err(zip_err)?;
+        let raw = entry.name().map_err(zip_err)?.into_owned();
+        let Some(stripped) = raw.strip_prefix(prefix).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let rel = safe_relative_path(stripped)
+            .ok_or_else(|| ModpacksError::PathTraversal(raw.clone()))?;
+        let is_dir = entry.is_dir();
+        let mode = entry.unix_mode();
+        if write_zip_entry(&mut entry, is_dir, mode, &raw, &rel, dest)? {
+            files += 1;
+        }
+    }
+    Ok(files)
+}
+
+fn extract_overrides(archive: &Path, dest: &Path) -> Result<bool> {
+    let file = File::open(archive).map_err(|source| io_err(archive, source))?;
+    let mut zip = zip::ZipArchive::new(file).map_err(zip_err)?;
+    let mut written = extract_prefix(&mut zip, "overrides/", dest)?;
+    // Client-specific overrides are applied after shared overrides per mrpack.
+    written += extract_prefix(&mut zip, "client-overrides/", dest)?;
+    Ok(written > 0)
+}
+
+fn mod_target_path(path: &str) -> Result<PathBuf> {
+    let rel = safe_relative_path(path)
+        .ok_or_else(|| ModpacksError::PathTraversal(path.to_string()))?;
+    let rel = rel.strip_prefix("mods").unwrap_or(&rel);
+    if rel.as_os_str().is_empty() {
+        return Err(ModpacksError::PathTraversal(path.to_string()));
+    }
+    Ok(rel.to_path_buf())
 }
 
 /// Install a `.mrpack` into `dest`: extract `overrides/`, download declared
@@ -209,21 +345,136 @@ pub async fn install_mrpack(
     dest: &Path,
     downloader: &DownloadManager,
 ) -> Result<MrpackImportResult> {
-    // IMPLEMENT(agent: modpacks)
-    let _ = (archive, dest, downloader);
-    unimplemented!("install_mrpack")
+    let index = parse_mrpack_index(archive)?;
+    std::fs::create_dir_all(dest).map_err(|source| io_err(dest, source))?;
+
+    let overrides_applied = extract_overrides(archive, dest)?;
+
+    let mods_dir = dest.join("mods");
+    std::fs::create_dir_all(&mods_dir).map_err(|source| io_err(&mods_dir, source))?;
+
+    let mut files_installed = 0;
+    for file in &index.files {
+        if file
+            .env
+            .as_ref()
+            .is_some_and(|env| env.client.eq_ignore_ascii_case("unsupported"))
+        {
+            continue;
+        }
+
+        let rel = mod_target_path(&file.path)?;
+        let target = mods_dir.join(rel);
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(|source| io_err(parent, source))?;
+        }
+
+        let url_str = file.downloads.first().ok_or_else(|| {
+            ModpacksError::Zip(format!("file `{}` declares no download URL", file.path))
+        })?;
+        let url = Url::parse(url_str)?;
+        let checksum = file.hashes.get("sha1").cloned().map(Checksum::Sha1);
+        let request = DownloadRequest {
+            url,
+            dest: target,
+            checksum,
+            resume: false,
+        };
+        downloader.download(&request, |_| {}).await?;
+        files_installed += 1;
+    }
+
+    Ok(MrpackImportResult {
+        name: index.name,
+        game_version: index
+            .dependencies
+            .get("minecraft")
+            .cloned()
+            .unwrap_or_default(),
+        loader: detect_loader(&index.dependencies),
+        version_id: index.version_id,
+        files_installed,
+        overrides_applied,
+    })
 }
 
 // ---------------------------------------------------------------------------
 // Safe extraction & conflict detection
 // ---------------------------------------------------------------------------
 
+/// Convert an archive-relative name to a safe relative path, rejecting
+/// absolute paths, parent traversal and Windows drive/UNC prefixes.
+fn safe_relative_path(name: &str) -> Option<PathBuf> {
+    if name.is_empty() || name.contains('\0') {
+        return None;
+    }
+    let normalized = name.replace('\\', "/");
+    if normalized.starts_with('/') {
+        return None;
+    }
+    let mut out = PathBuf::new();
+    for part in normalized.split('/') {
+        if part.is_empty() || part == "." {
+            continue;
+        }
+        if part == ".." || part.contains(':') {
+            return None;
+        }
+        out.push(part);
+    }
+    if out.as_os_str().is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+fn write_zip_entry<R: Read>(
+    entry: &mut R,
+    is_dir: bool,
+    unix_mode: Option<u32>,
+    raw: &str,
+    rel: &Path,
+    dest: &Path,
+) -> Result<bool> {
+    if let Some(mode) = unix_mode {
+        if mode & 0o170000 == 0o120000 {
+            return Err(ModpacksError::PathTraversal(raw.to_string()));
+        }
+    }
+    let out_path = dest.join(rel);
+    if is_dir {
+        std::fs::create_dir_all(&out_path).map_err(|source| io_err(&out_path, source))?;
+        return Ok(false);
+    }
+    if let Some(parent) = out_path.parent() {
+        std::fs::create_dir_all(parent).map_err(|source| io_err(parent, source))?;
+    }
+    let mut out = File::create(&out_path).map_err(|source| io_err(&out_path, source))?;
+    std::io::copy(entry, &mut out).map_err(|source| io_err(&out_path, source))?;
+    Ok(true)
+}
+
 /// Extract a ZIP archive safely into `dest`, rejecting path traversal. Returns
 /// the number of files written.
 pub fn safe_extract(archive: &Path, dest: &Path) -> Result<usize> {
-    // IMPLEMENT(agent: modpacks)
-    let _ = (archive, dest);
-    unimplemented!("safe_extract")
+    let file = File::open(archive).map_err(|source| io_err(archive, source))?;
+    let mut zip = zip::ZipArchive::new(file).map_err(zip_err)?;
+    std::fs::create_dir_all(dest).map_err(|source| io_err(dest, source))?;
+
+    let mut files = 0;
+    for i in 0..zip.len() {
+        let mut entry = zip.by_index(i).map_err(zip_err)?;
+        let raw = entry.name().map_err(zip_err)?.into_owned();
+        let rel = safe_relative_path(&raw)
+            .ok_or_else(|| ModpacksError::PathTraversal(raw.clone()))?;
+        let is_dir = entry.is_dir();
+        let mode = entry.unix_mode();
+        if write_zip_entry(&mut entry, is_dir, mode, &raw, &rel, dest)? {
+            files += 1;
+        }
+    }
+    Ok(files)
 }
 
 /// A detected conflict between two mods.
@@ -238,7 +489,398 @@ pub struct ModConflict {
 /// with a different version, or same target file path). `ModEntry::id` is the
 /// stable project id; `file_name` collisions are flagged too.
 pub fn detect_conflicts(installed: &[ModEntry], incoming: &[ModEntry]) -> Vec<ModConflict> {
-    // IMPLEMENT(agent: modpacks)
-    let _ = (installed, incoming);
-    unimplemented!("detect_conflicts")
+    let mut conflicts = Vec::new();
+    for a in installed {
+        for b in incoming {
+            if a.id == b.id && a.version_id != b.version_id {
+                conflicts.push(ModConflict {
+                    a: a.id.clone(),
+                    b: b.id.clone(),
+                    reason: format!(
+                        "different version: installed {:?}, incoming {:?}",
+                        a.version_id, b.version_id
+                    ),
+                });
+            } else if a.id != b.id && a.file_name == b.file_name {
+                conflicts.push(ModConflict {
+                    a: a.id.clone(),
+                    b: b.id.clone(),
+                    reason: format!("same target file name `{}`", b.file_name),
+                });
+            }
+        }
+    }
+    conflicts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write as _;
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use zip::write::SimpleFileOptions;
+    use zip::{CompressionMethod, ZipWriter};
+
+    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "vesper-modpacks-{label}-{}-{nanos}-{}",
+            std::process::id(),
+            NEXT_TEMP.fetch_add(1, Ordering::SeqCst)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn build_zip(path: &Path, entries: &[(&str, &[u8])]) {
+        let file = File::create(path).unwrap();
+        let mut writer = ZipWriter::new(file);
+        for (name, data) in entries {
+            let options =
+                SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+            writer.start_file(*name, options).unwrap();
+            writer.write_all(data).unwrap();
+        }
+        writer.finish().unwrap();
+    }
+
+    fn mod_entry(id: &str, version: Option<&str>, file_name: &str) -> ModEntry {
+        ModEntry {
+            id: id.to_string(),
+            name: id.to_string(),
+            version_id: version.map(str::to_string),
+            file_name: file_name.to_string(),
+            source: ModSource::Modrinth,
+            enabled: true,
+        }
+    }
+
+    #[test]
+    fn parses_mrpack_index_from_zip() {
+        let dir = temp_dir("index");
+        let archive = dir.join("pack.mrpack");
+        let index = br#"{
+            "formatVersion": 1,
+            "game": "minecraft",
+            "versionId": "1.0.0",
+            "name": "Test Pack",
+            "summary": "A test modpack",
+            "files": [{
+                "path": "mods/example.jar",
+                "hashes": {"sha1": "abc123"},
+                "env": {"client": "required", "server": "optional"},
+                "downloads": ["https://cdn.example/example.jar"],
+                "fileSize": 42
+            }],
+            "dependencies": {"minecraft": "1.20.1", "fabric-loader": "0.15.0"}
+        }"#;
+        build_zip(&archive, &[("index.json", index)]);
+
+        let parsed = parse_mrpack_index(&archive).unwrap();
+        assert_eq!(parsed.format_version, 1);
+        assert_eq!(parsed.game, "minecraft");
+        assert_eq!(parsed.version_id, "1.0.0");
+        assert_eq!(parsed.name, "Test Pack");
+        assert_eq!(parsed.files.len(), 1);
+        assert_eq!(parsed.files[0].path, "mods/example.jar");
+        assert_eq!(parsed.files[0].hashes.get("sha1").unwrap(), "abc123");
+        assert_eq!(parsed.files[0].env.as_ref().unwrap().client, "required");
+        assert_eq!(parsed.dependencies.get("minecraft").unwrap(), "1.20.1");
+
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn parse_mrpack_index_reports_missing_and_unsupported() {
+        let dir = temp_dir("index-errors");
+        let no_index = dir.join("no-index.mrpack");
+        build_zip(&no_index, &[("overrides/foo.txt", b"x")]);
+        assert!(matches!(
+            parse_mrpack_index(&no_index),
+            Err(ModpacksError::MissingIndex)
+        ));
+
+        let bad_format = dir.join("bad-format.mrpack");
+        build_zip(
+            &bad_format,
+            &[(
+                "index.json",
+                br#"{"formatVersion":2,"game":"minecraft","versionId":"1","name":"x","files":[]}"#,
+            )],
+        );
+        assert!(matches!(
+            parse_mrpack_index(&bad_format),
+            Err(ModpacksError::UnsupportedFormat(2))
+        ));
+
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn safe_extract_rejects_parent_traversal() {
+        let dir = temp_dir("traversal");
+        let archive = dir.join("evil.zip");
+        build_zip(&archive, &[("../escape.txt", b"bad")]);
+        let dest = dir.join("out");
+
+        let err = safe_extract(&archive, &dest).unwrap_err();
+        assert!(matches!(
+            &err,
+            ModpacksError::PathTraversal(name) if name == "../escape.txt"
+        ));
+        assert!(!dir.join("escape.txt").exists());
+
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn safe_extract_rejects_absolute_and_windows_paths() {
+        let dir = temp_dir("absolute");
+        let dest = dir.join("out");
+
+        let absolute = dir.join("absolute.zip");
+        build_zip(&absolute, &[("/etc/evil", b"bad")]);
+        assert!(matches!(
+            safe_extract(&absolute, &dest),
+            Err(ModpacksError::PathTraversal(_))
+        ));
+
+        let windows = dir.join("windows.zip");
+        build_zip(&windows, &[("..\\evil.txt", b"bad")]);
+        assert!(matches!(
+            safe_extract(&windows, &dest),
+            Err(ModpacksError::PathTraversal(_))
+        ));
+
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn safe_extract_writes_files_under_dest() {
+        let dir = temp_dir("extract");
+        let archive = dir.join("ok.zip");
+        build_zip(
+            &archive,
+            &[
+                ("config/settings.txt", b"hello"),
+                ("mods/example.jar", b"content"),
+            ],
+        );
+        let dest = dir.join("out");
+
+        let count = safe_extract(&archive, &dest).unwrap();
+        assert_eq!(count, 2);
+        assert_eq!(
+            std::fs::read_to_string(dest.join("config/settings.txt")).unwrap(),
+            "hello"
+        );
+        assert_eq!(
+            std::fs::read(dest.join("mods/example.jar")).unwrap(),
+            b"content"
+        );
+
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn install_mrpack_applies_overrides_without_download_files() {
+        let dir = temp_dir("install-overrides");
+        let archive = dir.join("pack.mrpack");
+        let index = br#"{
+            "formatVersion": 1,
+            "game": "minecraft",
+            "versionId": "1.0.0",
+            "name": "Overrides Pack",
+            "files": [],
+            "dependencies": {"minecraft": "1.20.1", "fabric-loader": "0.15.0"}
+        }"#;
+        build_zip(
+            &archive,
+            &[
+                ("index.json", index),
+                ("overrides/config/test.txt", b"shared"),
+                ("client-overrides/config/client.txt", b"client"),
+            ],
+        );
+        let dest = dir.join("instance");
+        let downloader = DownloadManager::with_client(reqwest::Client::new());
+
+        let result = install_mrpack(&archive, &dest, &downloader).await.unwrap();
+        assert_eq!(result.name, "Overrides Pack");
+        assert_eq!(result.game_version, "1.20.1");
+        assert_eq!(result.loader, "fabric");
+        assert_eq!(result.version_id, "1.0.0");
+        assert_eq!(result.files_installed, 0);
+        assert!(result.overrides_applied);
+        assert_eq!(
+            std::fs::read_to_string(dest.join("config/test.txt")).unwrap(),
+            "shared"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dest.join("config/client.txt")).unwrap(),
+            "client"
+        );
+
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn install_mrpack_rejects_traversal_in_overrides() {
+        let dir = temp_dir("install-traversal");
+        let archive = dir.join("pack.mrpack");
+        let index = br#"{
+            "formatVersion": 1,
+            "game": "minecraft",
+            "versionId": "1.0.0",
+            "name": "Evil Pack",
+            "files": [],
+            "dependencies": {"minecraft": "1.20.1"}
+        }"#;
+        build_zip(
+            &archive,
+            &[("index.json", index), ("overrides/../../escape.txt", b"bad")],
+        );
+        let dest = dir.join("instance");
+        let downloader = DownloadManager::with_client(reqwest::Client::new());
+
+        let err = install_mrpack(&archive, &dest, &downloader)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ModpacksError::PathTraversal(_)));
+        assert!(!dir.join("escape.txt").exists());
+
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn detect_conflicts_version_and_file_name_cases() {
+        let installed = vec![
+            mod_entry("modrinth:sodium", Some("v1"), "sodium.jar"),
+            mod_entry("modrinth:lithium", Some("l1"), "lithium.jar"),
+            mod_entry("modrinth:same", Some("s1"), "same.jar"),
+        ];
+        let incoming = vec![
+            // Same project id, different version (also same file name: one conflict).
+            mod_entry("modrinth:sodium", Some("v2"), "sodium.jar"),
+            // Different project id targeting the same file name as lithium.
+            mod_entry("modrinth:other", Some("o1"), "lithium.jar"),
+            // Exact same project version and file: no conflict.
+            mod_entry("modrinth:same", Some("s1"), "same.jar"),
+        ];
+
+        let conflicts = detect_conflicts(&installed, &incoming);
+        assert_eq!(conflicts.len(), 2);
+        assert!(conflicts.iter().any(|c| {
+            c.a == "modrinth:sodium"
+                && c.b == "modrinth:sodium"
+                && c.reason.contains("version")
+        }));
+        assert!(conflicts.iter().any(|c| {
+            c.a == "modrinth:lithium"
+                && c.b == "modrinth:other"
+                && c.reason.contains("lithium.jar")
+        }));
+    }
+
+    #[tokio::test]
+    async fn resolve_download_picks_newest_compatible_primary_file() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let body = r#"[
+            {
+                "id": "newer-incompatible",
+                "name": "Newer",
+                "version_number": "2.0.0",
+                "game_versions": ["1.21.1"],
+                "loaders": ["fabric"],
+                "files": [
+                    {
+                        "url": "https://cdn.example/newer.jar",
+                        "filename": "newer.jar",
+                        "primary": true,
+                        "hashes": {"sha1": "newer"}
+                    }
+                ]
+            },
+            {
+                "id": "matched",
+                "name": "Match",
+                "version_number": "1.5.0",
+                "game_versions": ["1.20.1"],
+                "loaders": ["forge", "Fabric"],
+                "files": [
+                    {
+                        "url": "https://cdn.example/secondary.jar",
+                        "filename": "secondary.jar",
+                        "primary": false,
+                        "hashes": {"sha1": "secondary"}
+                    },
+                    {
+                        "url": "https://cdn.example/primary.jar",
+                        "filename": "primary.jar",
+                        "primary": true,
+                        "hashes": {"sha1": "deadbeef"}
+                    }
+                ]
+            },
+            {
+                "id": "older-compatible",
+                "name": "Older",
+                "version_number": "1.0.0",
+                "game_versions": ["1.20.1"],
+                "loaders": ["fabric"],
+                "files": [
+                    {
+                        "url": "https://cdn.example/older.jar",
+                        "filename": "older.jar",
+                        "primary": true,
+                        "hashes": {"sha1": "older"}
+                    }
+                ]
+            }
+        ]"#;
+
+        let body_len = body.len();
+        let body_owned = body.to_string();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap();
+            let request = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {body_len}\r\nConnection: close\r\n\r\n{body_owned}"
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+            stream.flush().unwrap();
+            request
+        });
+
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let modrinth = ModrinthClient::with_base_url(client, format!("http://{addr}"));
+        let download = modrinth
+            .resolve_download("sodium", "1.20.1", "fabric")
+            .await
+            .unwrap();
+        let request = server.join().unwrap();
+
+        assert!(request.starts_with("GET /project/sodium/version "));
+        assert_eq!(download.slug, "sodium");
+        assert_eq!(download.version_id, "matched");
+        assert_eq!(download.version_number, "1.5.0");
+        assert_eq!(download.file_name, "primary.jar");
+        assert_eq!(download.url.as_str(), "https://cdn.example/primary.jar");
+        assert_eq!(download.sha1.as_deref(), Some("deadbeef"));
+        assert_eq!(download.game_versions, vec!["1.20.1".to_string()]);
+        assert_eq!(
+            download.loaders,
+            vec!["forge".to_string(), "Fabric".to_string()]
+        );
+    }
 }
