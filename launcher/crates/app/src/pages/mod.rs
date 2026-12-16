@@ -8,6 +8,7 @@ pub mod modpacks;
 pub mod mods;
 pub mod profiles;
 pub mod settings;
+pub mod skins;
 
 use egui::{Align, CornerRadius, Frame, Layout, Margin, RichText, Stroke, Ui};
 
@@ -115,6 +116,7 @@ pub fn route(ui: &mut Ui, state: &mut AppState) {
         .auto_shrink([false, false])
         .show(ui, |ui| match state.active_page {
             Page::Home => home::show(ui, state),
+            Page::Skins => skins::show(ui, state),
             Page::Profiles => profiles::show(ui, state),
             Page::Mods => mods::show(ui, state),
             Page::Modpacks => modpacks::show(ui, state),

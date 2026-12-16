@@ -8,6 +8,7 @@ Legend: ✅ implemented + tested · 🟡 implemented, not yet verified end-to-en
 | Feature | Status |
 |---------|--------|
 | egui GUI + design system | ✅ |
+| Skin manager + 3D player model preview (software cuboid rasterizer) | 🟡 upload needs a real account/token |
 | Profile create/edit/duplicate/delete/import/export | ✅ |
 | SQLite storage + migrations | ✅ |
 | Microsoft OAuth device code + refresh | 🟡 |

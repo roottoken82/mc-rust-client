@@ -5,6 +5,7 @@ use egui::{Align, ComboBox, Layout, RichText, ScrollArea, Ui};
 use vesper_core::model::{JavaSource, LoaderKind, Profile};
 
 use crate::pages::{empty_card, muted, page_header};
+use crate::skin_render;
 use crate::state::{AppCommand, AppState, BannerKind, Page};
 use crate::theme::Theme;
 
@@ -18,16 +19,34 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
     );
 
     let Some(profile) = state.selected_profile_clone() else {
-        empty_card(
-            ui,
-            &theme,
-            "No profiles yet",
-            "Create a profile on the Profiles page to choose a Minecraft version, loader and Java runtime.",
-        );
-        ui.add_space(12.0);
-        if theme.button(ui, "Open Profiles", true, true).clicked() {
-            state.active_page = Page::Profiles;
-        }
+        ui.columns(2, |columns| {
+            empty_card(
+                &mut columns[0],
+                &theme,
+                "No profiles yet",
+                "Create a profile on the Profiles page to choose a Minecraft version, loader and Java runtime.",
+            );
+            columns[0].add_space(12.0);
+            if theme
+                .button(&mut columns[0], "Open Profiles", true, true)
+                .clicked()
+            {
+                state.active_page = Page::Profiles;
+            }
+            theme.card().show(&mut columns[1], |ui| {
+                ui.horizontal(|ui| {
+                    theme.section_heading(ui, "Player model");
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if theme.button(ui, "Manage skins", false, true).clicked() {
+                            state.active_page = Page::Skins;
+                        }
+                    });
+                });
+                ui.add_space(4.0);
+                let width = ui.available_width();
+                home_skin_preview(ui, state, egui::vec2(width, width * 0.78));
+            });
+        });
         return;
     };
 
@@ -67,11 +86,12 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
         "▶  Play"
     };
     let mut play_clicked = false;
-    ui.horizontal(|ui| {
-        play_clicked = theme
-            .play_button(ui, play_label, !state.launch_running)
-            .clicked();
-        ui.vertical(|ui| {
+    ui.columns(2, |columns| {
+        columns[0].vertical(|ui| {
+            play_clicked = theme
+                .play_button(ui, play_label, !state.launch_running)
+                .clicked();
+            ui.add_space(6.0);
             muted(
                 ui,
                 &theme,
@@ -87,6 +107,21 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
             if state.launch_running {
                 ui.spinner();
             }
+        });
+        columns[1].vertical(|ui| {
+            theme.card().show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    theme.section_heading(ui, "Player model");
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if theme.button(ui, "Manage skins", false, true).clicked() {
+                            state.active_page = Page::Skins;
+                        }
+                    });
+                });
+                ui.add_space(4.0);
+                let width = ui.available_width();
+                home_skin_preview(ui, state, egui::vec2(width, width * 0.78));
+            });
         });
     });
     if play_clicked {
@@ -248,6 +283,49 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
             }
         }
     });
+}
+
+fn home_skin_preview(ui: &mut Ui, state: &mut AppState, size: egui::Vec2) {
+    let theme = state.theme;
+    let preview_id = state.home_preview_skin_id();
+    let variant = preview_id
+        .as_deref()
+        .and_then(|id| state.skin_store.entry(id))
+        .map(|entry| entry.variant)
+        .unwrap_or_default();
+    let texture = preview_id
+        .as_deref()
+        .and_then(|id| state.skin_texture(id));
+    let skin_ref = preview_id.as_deref().zip(texture.as_ref());
+    let show_layers = state.skin_show_layers;
+    skin_render::show(
+        ui,
+        &mut state.skin_viewer,
+        skin_ref,
+        variant,
+        show_layers,
+        size,
+        &theme,
+    );
+    ui.add_space(4.0);
+    if let Some(id) = preview_id
+        && let Some(entry) = state.skin_store.entry(&id).cloned()
+    {
+        let applied = entry.is_applied_to(state.active_uuid.as_deref());
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(&entry.name)
+                    .size(12.0)
+                    .color(theme.text_secondary),
+            );
+            if applied {
+                theme.badge(ui, "Applied to account", theme.success);
+            } else {
+                theme.badge(ui, "Local preview only", theme.text_secondary);
+            }
+        });
+    }
+    muted(ui, &theme, "Drag to rotate · scroll to zoom · rotates automatically");
 }
 
 fn home_form_changed(form: &crate::state::HomeForm, profile: &Profile) -> bool {

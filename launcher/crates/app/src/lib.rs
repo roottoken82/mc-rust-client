@@ -3,6 +3,8 @@
 
 pub mod launch;
 pub mod pages;
+pub mod skin_render;
+pub mod skins;
 pub mod state;
 pub mod theme;
 

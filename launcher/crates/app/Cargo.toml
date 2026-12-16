@@ -29,3 +29,5 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tokio = { workspace = true }
 eframe = "0.38"
 egui = "0.38"
+image = { version = "0.25", default-features = false, features = ["png"] }
+reqwest = { workspace = true }
