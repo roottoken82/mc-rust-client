@@ -49,7 +49,7 @@ public final class SyncPayload {
     public Map<String, FeatureState> features;
 
     public GraphicsSettings graphics;
-    public ThemeSettings theme;
+    public Theme theme;
 
     public SyncPayload() {
         this(new TreeMap<>(), new TreeMap<>(), new TreeMap<>());
@@ -67,7 +67,7 @@ public final class SyncPayload {
         this.hud = hud;
         this.features = features;
         this.graphics = new GraphicsSettings();
-        this.theme = new ThemeSettings();
+        this.theme = Presets.classic();
     }
 
     /** A fresh payload with default theme/graphics, no hotkeys/hud/features. */
@@ -127,7 +127,7 @@ public final class SyncPayload {
             }
         }
         out.graphics = graphics == null ? new GraphicsSettings() : graphics.copy();
-        out.theme = theme == null ? new ThemeSettings() : theme.copy();
+        out.theme = theme == null ? Presets.classic() : theme.copy();
         out.normalize();
         return out;
     }
@@ -184,7 +184,7 @@ public final class SyncPayload {
         }
         graphics.normalize();
         if (theme == null) {
-            theme = new ThemeSettings();
+            theme = Presets.classic();
         }
         theme.normalize();
     }

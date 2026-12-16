@@ -4,6 +4,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import dev.vesper.sync.HudElement;
 import dev.vesper.sync.Ids;
 import dev.vesper.sync.Rgba;
+import dev.vesper.sync.Theme;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
@@ -205,12 +206,13 @@ public final class MojmapHudRenderer {
         Layout layout = computeLayout(mc, element, text);
         drawElement(graphics, mc, id, element, alphaMul);
         if (selected) {
+            Theme theme = client.config().theme();
             graphics.renderOutline(
                     Math.round(layout.boxX) - 1,
                     Math.round(layout.boxY) - 1,
                     Math.round(layout.boxW) + 2,
                     Math.round(layout.boxH) + 2,
-                    0xFF22D3EE
+                    MojmapTheme.focus(theme)
             );
         }
     }

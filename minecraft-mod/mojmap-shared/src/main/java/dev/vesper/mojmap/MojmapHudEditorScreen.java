@@ -5,7 +5,7 @@ import dev.vesper.sync.Anchor;
 import dev.vesper.sync.HudElement;
 import dev.vesper.sync.Ids;
 import dev.vesper.sync.Rgba;
-import dev.vesper.sync.ThemeSettings;
+import dev.vesper.sync.Theme;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -186,10 +186,13 @@ public final class MojmapHudEditorScreen extends Screen {
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        ThemeSettings theme = mod.config().theme();
+        Theme theme = mod.config().theme();
         int textColor = MojmapTheme.text(theme);
         int secondary = MojmapTheme.textSecondary(theme);
-        graphics.fill(0, 0, width, height, 0x96000000);
+        graphics.fill(0, 0, width, height, MojmapTheme.background(theme, 0.59f));
+        graphics.fill(0, 0, width, 34, MojmapTheme.elevated(theme, 0.92f));
+        graphics.fill(0, 34, width, 35, MojmapTheme.border(theme));
+        drawAccentGradient(graphics, theme);
         graphics.drawCenteredString(font, title, width / 2, 8, textColor);
         graphics.drawString(
                 font,
@@ -231,10 +234,20 @@ public final class MojmapHudEditorScreen extends Screen {
                         h.anchor.jsonName(),
                         h.background.enabled ? "on" : "off"
                 );
-                graphics.drawCenteredString(font, info, width / 2, height - 58, MojmapTheme.accent(theme));
+                graphics.drawCenteredString(font, info, width / 2, height - 58,
+                        MojmapTheme.selection(theme));
             }
         }
         super.render(graphics, mouseX, mouseY, partialTick);
+    }
+
+    private void drawAccentGradient(GuiGraphics graphics, Theme theme) {
+        int start = MojmapTheme.accentStart(theme);
+        int end = MojmapTheme.accentEnd(theme);
+        for (int i = 0; i < width; i++) {
+            float t = width <= 1 ? 0.0f : (float) i / (float) (width - 1);
+            graphics.fill(i, 35, i + 1, 37, MojmapTheme.blend(start, end, t));
+        }
     }
 
     @Override

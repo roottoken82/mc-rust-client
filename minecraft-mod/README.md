@@ -121,7 +121,10 @@ Schema (mirrors `launcher/crates/core/src/sync.rs`):
   Colors are normalized `0..1` floats; positions are normalized `0..1`.
 - `features`: map of feature id -> `{enabled, settings{}}`.
 - `graphics`: `{fps_limit, vsync, render_distance_multiplier}`.
-- `theme`: `{background, surface, primary, accent, text, text_secondary}` hex strings.
+- `theme`: `{id, name, preset, colors}` where `colors` has the 15 semantic tokens
+  `{background, sidebar, card, elevated, text, text_secondary, border, accent_start,
+  accent_end, hover, focus, selection, success, warning, error}` (all `#RRGGBB`).
+  Mirrors the 8 built-in presets from `launcher/crates/core/src/theme.rs`.
 
 Well-known ids live in `dev.vesper.sync.Ids` (mirrors `launcher/crates/core/src/ids.rs`).
 Defaults live in `dev.vesper.sync.Defaults` (mirrors
@@ -169,6 +172,7 @@ real game client here) · ⬜ stubbed with an explicit marker.
 | Feature | Status | Notes |
 |---------|--------|-------|
 | Sync model + exact JSON schema | ✅ | Gson serialization, snake_case field names, lowercase writer, snake_case anchors |
+| Theme contract mirror (Theme, ThemeColors, 8 presets) | ✅ | Exact preset hex values + JSON shape, unit-tested |
 | Atomic save / load / reject future schema / migrate older | ✅ | Unit-tested |
 | `merge` + timestamp merge/reconcile | ✅ | Unit-tested |
 | Ids + Defaults mirrors | ✅ | Unit-tested against Rust values |

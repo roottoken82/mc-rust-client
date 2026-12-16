@@ -78,7 +78,7 @@ class SyncContractTest {
         SyncPayload p = Defaults.defaultPayload();
         assertEquals(SyncPayload.SCHEMA_VERSION, p.schemaVersion);
         assertEquals(Writer.LAUNCHER, p.writtenBy);
-        assertEquals(new ThemeSettings(), p.theme);
+        assertEquals(Presets.classic(), p.theme);
         assertEquals(new GraphicsSettings(), p.graphics);
     }
 
@@ -93,8 +93,14 @@ class SyncContractTest {
         assertTrue(json.contains("\"fps_limit\": 120"));
         assertTrue(json.contains("\"vsync\": true"));
         assertTrue(json.contains("\"render_distance_multiplier\": 1.0"));
-        assertTrue(json.contains("\"text_secondary\": \"#94A3B8\""));
-        assertTrue(json.contains("\"background\": \"#10121B\""));
+        assertTrue(json.contains("\"text_secondary\": \"#A1A1AA\""));
+        assertTrue(json.contains("\"background\": \"#000000\""));
+        assertTrue(json.contains("\"sidebar\": \"#0B0B0D\""));
+        assertTrue(json.contains("\"card\": \"#141416\""));
+        assertTrue(json.contains("\"elevated\": \"#1E1E22\""));
+        assertTrue(json.contains("\"accent_start\": \"#F01425\""));
+        assertTrue(json.contains("\"accent_end\": \"#FF7A18\""));
+        assertTrue(json.contains("\"preset\": \"classic\""));
         assertTrue(json.contains("\"hotkeys\""));
         assertTrue(json.contains("\"hud\""));
         assertTrue(json.contains("\"features\""));
@@ -134,7 +140,7 @@ class SyncContractTest {
         incoming.hotkeys.put("zoom", new KeyBinding("key.keyboard.v", List.of("ctrl")));
         incoming.features.put("zoom", new FeatureState(true, new JsonObject()));
         incoming.graphics.fpsLimit = 60;
-        incoming.theme.accent = "#FF0000";
+        incoming.theme.colors.accentStart = "#FF0000";
 
         SyncPayload merged = SyncFile.merge(base, incoming);
         assertEquals("key.keyboard.v", merged.hotkeys.get("zoom").key);
@@ -145,7 +151,7 @@ class SyncContractTest {
         assertEquals(Writer.MOD, merged.writtenBy);
         assertEquals(incoming.updatedAt, merged.updatedAt);
         assertEquals(60, merged.graphics.fpsLimit);
-        assertEquals("#FF0000", merged.theme.accent);
+        assertEquals("#FF0000", merged.theme.colors.accentStart);
 
         // Base is not mutated by merge.
         assertEquals("key.keyboard.c", base.hotkeys.get("zoom").key);
@@ -192,7 +198,9 @@ class SyncContractTest {
         assertEquals(Writer.LAUNCHER, loaded.writtenBy);
         assertNotNull(loaded.hotkeys);
         assertNotNull(loaded.graphics);
-        assertEquals("#10121B", loaded.theme.background);
+        assertEquals("#000000", loaded.theme.colors.background);
+        assertEquals("#F01425", loaded.theme.colors.accentStart);
+        assertEquals("classic", loaded.theme.id);
     }
 
     @Test
@@ -260,6 +268,7 @@ class SyncContractTest {
         assertNotNull(p.features);
         assertNotNull(p.graphics);
         assertNotNull(p.theme);
+        assertEquals(Presets.classic(), p.theme);
         assertEquals(Writer.LAUNCHER, p.writtenBy);
         assertNotNull(p.updatedAt);
     }

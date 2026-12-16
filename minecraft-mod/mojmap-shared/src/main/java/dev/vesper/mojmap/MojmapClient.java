@@ -6,6 +6,7 @@ import dev.vesper.sync.Defaults;
 import dev.vesper.sync.GraphicsSettings;
 import dev.vesper.sync.Ids;
 import dev.vesper.sync.SyncFile;
+import dev.vesper.sync.Theme;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
@@ -223,25 +224,31 @@ public final class MojmapClient {
         KeyMapping toggleHud = keyMappings.get(Ids.Action.TOGGLE_HUD);
         if (toggleHud != null && toggleHud.consumeClick()) {
             hudVisible = !hudVisible;
-            message(mc, "Vesper HUD: " + (hudVisible ? "ON" : "OFF"));
+            message(mc, "Vesper HUD: " + (hudVisible ? "ON" : "OFF"), hudVisible);
         }
         KeyMapping toggleSprint = keyMappings.get(Ids.Action.TOGGLE_SPRINT);
         if (toggleSprint != null && toggleSprint.consumeClick()) {
             config.toggleFeature(Ids.Feature.TOGGLE_SPRINT);
-            message(mc, "Vesper Toggle Sprint: " + (config.featureEnabled(Ids.Feature.TOGGLE_SPRINT) ? "ON" : "OFF"));
+            boolean sprintOn = config.featureEnabled(Ids.Feature.TOGGLE_SPRINT);
+            message(mc, "Vesper Toggle Sprint: " + (sprintOn ? "ON" : "OFF"), sprintOn);
         }
         KeyMapping fullbright = keyMappings.get(Ids.Action.FULLBRIGHT);
         if (fullbright != null && fullbright.consumeClick()) {
             config.toggleFeature(Ids.Feature.FULLBRIGHT);
             boolean on = config.featureEnabled(Ids.Feature.FULLBRIGHT);
             applyFullbright(mc, on);
-            message(mc, "Vesper Fullbright: " + (on ? "ON" : "OFF"));
+            message(mc, "Vesper Fullbright: " + (on ? "ON" : "OFF"), on);
         }
     }
 
-    private static void message(Minecraft mc, String text) {
+    private void message(Minecraft mc, String text, boolean active) {
         if (mc.player != null) {
-            mc.player.displayClientMessage(Component.literal(text), true);
+            Theme theme = config.theme();
+            int color = active ? MojmapTheme.success(theme) : MojmapTheme.textSecondary(theme);
+            mc.player.displayClientMessage(
+                    Component.literal(text).withStyle(style -> style.withColor(MojmapTheme.rgb(color))),
+                    true
+            );
         }
     }
 
