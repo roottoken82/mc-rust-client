@@ -26,9 +26,29 @@ pub fn spawn_detached(cmd: &mut Command) -> Result<Child> {
 
 /// Spawn without detachment (used for short-lived helpers).
 pub fn spawn(cmd: &mut Command) -> Result<Child> {
-    let name = format!("{cmd:?}");
+    let name = redact_command(cmd);
     cmd.spawn()
         .map_err(|source| PlatformError::Spawn { cmd: name, source })
+}
+
+/// Render a command for error messages with token argument values redacted.
+fn redact_command(cmd: &Command) -> String {
+    let mut rendered = format!("{:?}", cmd.get_program());
+    let mut redact_next = false;
+    for arg in cmd.get_args() {
+        let arg_text = arg.to_string_lossy();
+        rendered.push(' ');
+        if redact_next {
+            rendered.push_str("<redacted>");
+            redact_next = false;
+        } else if matches!(arg_text.as_ref(), "--accessToken" | "--session") {
+            rendered.push_str(&format!("{arg:?}"));
+            redact_next = true;
+        } else {
+            rendered.push_str(&format!("{arg:?}"));
+        }
+    }
+    rendered
 }
 
 /// Redirect a command's stdout/stderr to a log file (created/truncated).
@@ -56,5 +76,25 @@ mod tests {
         let mut cmd = Command::new("true");
         let child = spawn_detached(&mut cmd).unwrap();
         let _ = child.wait_with_output();
+    }
+
+    #[test]
+    fn spawn_error_redacts_token_arguments() {
+        let mut cmd = Command::new("/nonexistent/vesper-java");
+        cmd.arg("--accessToken")
+            .arg("super-secret-access-token")
+            .arg("--session")
+            .arg("super-secret-session")
+            .arg("--username")
+            .arg("Steve");
+        let err = spawn(&mut cmd).unwrap_err();
+        let text = err.to_string();
+        assert!(text.contains("/nonexistent/vesper-java"), "{text}");
+        assert!(text.contains("--accessToken"), "{text}");
+        assert!(text.contains("--session"), "{text}");
+        assert!(text.contains("<redacted>"), "{text}");
+        assert!(text.contains("Steve"), "{text}");
+        assert!(!text.contains("super-secret-access-token"), "{text}");
+        assert!(!text.contains("super-secret-session"), "{text}");
     }
 }
