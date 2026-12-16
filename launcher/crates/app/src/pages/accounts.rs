@@ -1,0 +1,308 @@
+//! Accounts page: Microsoft device-code sign-in, account list, set active and
+//! logout.
+
+use auth::Account;
+use egui::{Align, Layout, RichText, Ui};
+
+use crate::pages::{error_line, muted, page_header};
+use crate::state::{AppCommand, AppState, AuthFlowStatus};
+use crate::theme::Theme;
+
+pub fn show(ui: &mut Ui, state: &mut AppState) {
+    let theme = state.theme;
+    page_header(
+        ui,
+        &theme,
+        "Accounts",
+        Some("Sign in with a Microsoft account that owns Minecraft and choose the active account."),
+    );
+
+    // ----- device-code sign in ----------------------------------------------
+    theme.card().show(ui, |ui| {
+        ui.horizontal(|ui| {
+            theme.section_heading(ui, "Microsoft sign-in");
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let can_cancel = state.auth_starting
+                    || state
+                        .auth_flow
+                        .as_ref()
+                        .is_some_and(|flow| flow.status == AuthFlowStatus::Pending);
+                if can_cancel && theme.button(ui, "Cancel", false, true).clicked() {
+                    state.cancel_auth();
+                }
+            });
+        });
+        ui.add_space(6.0);
+
+        if state.auth_starting {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(
+                    RichText::new("Requesting a device code from Microsoft…")
+                        .size(13.0)
+                        .color(theme.secondary),
+                );
+            });
+        } else if let Some(flow) = state.auth_flow.clone() {
+            match &flow.status {
+                AuthFlowStatus::Pending => {
+                    ui.label(
+                        RichText::new("Enter this code at the verification page:")
+                            .size(13.0)
+                            .color(theme.secondary),
+                    );
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(&flow.device.user_code)
+                                .size(30.0)
+                                .strong()
+                                .monospace()
+                                .color(theme.accent),
+                        );
+                        if theme.button(ui, "Copy code", false, true).clicked() {
+                            ui.ctx().copy_text(flow.device.user_code.clone());
+                        }
+                    });
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Verification URL").color(theme.secondary));
+                        ui.label(
+                            RichText::new(&flow.device.verification_uri)
+                                .strong()
+                                .color(theme.text),
+                        );
+                        if theme.button(ui, "Copy URL", false, true).clicked() {
+                            ui.ctx().copy_text(flow.device.verification_uri.clone());
+                        }
+                    });
+                    if let Some(message) = &flow.device.message
+                        && !message.trim().is_empty()
+                    {
+                        muted(ui, &theme, message);
+                    }
+                    if let Some(message) = &flow.message {
+                        muted(ui, &theme, message);
+                    }
+                    let remaining = flow
+                        .device
+                        .expires_in
+                        .saturating_sub(flow.started.elapsed().as_secs());
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        muted(
+                            ui,
+                            &theme,
+                            &format!(
+                                "Polling every {}s · code expires in {}s",
+                                flow.device.interval.max(1),
+                                remaining
+                            ),
+                        );
+                    });
+                }
+                AuthFlowStatus::Succeeded => {
+                    ui.label(
+                        RichText::new(
+                            flow.message
+                                .clone()
+                                .unwrap_or_else(|| "Signed in.".to_string()),
+                        )
+                        .size(15.0)
+                        .strong()
+                        .color(theme.accent),
+                    );
+                    ui.add_space(6.0);
+                    if theme.button(ui, "Done", true, true).clicked() {
+                        state.dismiss_auth();
+                    }
+                }
+                AuthFlowStatus::Expired => {
+                    error_line(
+                        ui,
+                        &theme,
+                        flow.message
+                            .as_deref()
+                            .unwrap_or("Device code expired — start again."),
+                    );
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if theme.button(ui, "Start again", true, true).clicked() {
+                            state.dismiss_auth();
+                            state.send(AppCommand::BeginDeviceCode);
+                        }
+                        if theme.button(ui, "Dismiss", false, true).clicked() {
+                            state.dismiss_auth();
+                        }
+                    });
+                }
+                AuthFlowStatus::Declined => {
+                    error_line(
+                        ui,
+                        &theme,
+                        flow.message
+                            .as_deref()
+                            .unwrap_or("Authorization was declined."),
+                    );
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if theme.button(ui, "Start again", true, true).clicked() {
+                            state.dismiss_auth();
+                            state.send(AppCommand::BeginDeviceCode);
+                        }
+                        if theme.button(ui, "Dismiss", false, true).clicked() {
+                            state.dismiss_auth();
+                        }
+                    });
+                }
+                AuthFlowStatus::Canceled => {
+                    muted(
+                        ui,
+                        &theme,
+                        flow.message.as_deref().unwrap_or("Sign-in canceled."),
+                    );
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if theme.button(ui, "Start again", true, true).clicked() {
+                            state.dismiss_auth();
+                            state.send(AppCommand::BeginDeviceCode);
+                        }
+                        if theme.button(ui, "Dismiss", false, true).clicked() {
+                            state.dismiss_auth();
+                        }
+                    });
+                }
+                AuthFlowStatus::Failed(message) => {
+                    error_line(ui, &theme, message);
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if theme.button(ui, "Start again", true, true).clicked() {
+                            state.dismiss_auth();
+                            state.send(AppCommand::BeginDeviceCode);
+                        }
+                        if theme.button(ui, "Dismiss", false, true).clicked() {
+                            state.dismiss_auth();
+                        }
+                    });
+                }
+            }
+        } else {
+            muted(
+                ui,
+                &theme,
+                "Starting sign-in requests a Microsoft device code. Set VESPER_MS_CLIENT_ID to the Azure application id registered by the operator.",
+            );
+            ui.add_space(6.0);
+            if theme.button(ui, "Sign in with Microsoft", true, true).clicked() {
+                state.send(AppCommand::BeginDeviceCode);
+            }
+        }
+
+        if let Some(error) = &state.auth_error {
+            ui.add_space(6.0);
+            error_line(ui, &theme, error);
+        }
+    });
+
+    ui.add_space(12.0);
+
+    // ----- account list ------------------------------------------------------
+    theme.card().show(ui, |ui| {
+        ui.horizontal(|ui| {
+            theme.section_heading(ui, "Saved accounts");
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if state.accounts_loading {
+                    ui.spinner();
+                }
+                if theme.button(ui, "Refresh", false, true).clicked() {
+                    state.request_accounts_refresh();
+                }
+            });
+        });
+        if let Some(error) = &state.accounts_error {
+            ui.add_space(4.0);
+            error_line(ui, &theme, error);
+        }
+        ui.add_space(6.0);
+        if state.accounts.is_empty() {
+            muted(ui, &theme, "No signed-in accounts yet.");
+        } else {
+            let accounts = state.accounts.clone();
+            let active = state.active_uuid.clone();
+            for account in &accounts {
+                account_row(ui, &theme, account, active.as_deref(), state);
+                ui.add_space(6.0);
+            }
+        }
+    });
+}
+
+fn account_row(
+    ui: &mut Ui,
+    theme: &Theme,
+    account: &Account,
+    active: Option<&str>,
+    state: &mut AppState,
+) {
+    let is_active = active == Some(account.uuid.as_str());
+    egui::Frame::new()
+        .fill(theme.surface)
+        .stroke(egui::Stroke::new(
+            1.0,
+            if is_active {
+                theme.primary
+            } else {
+                theme.border()
+            },
+        ))
+        .corner_radius(egui::CornerRadius::same(8))
+        .inner_margin(egui::Margin::same(10))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(&account.username)
+                                .size(15.0)
+                                .strong()
+                                .color(theme.text),
+                        );
+                        if is_active {
+                            theme.badge(ui, "Active", theme.accent);
+                        }
+                        if account.is_expired() {
+                            theme.badge(ui, "Token expired", theme.primary);
+                        }
+                    });
+                    muted(
+                        ui,
+                        theme,
+                        &format!(
+                            "UUID {} · expires {}",
+                            account.uuid,
+                            account.expires_at.format("%Y-%m-%d %H:%M UTC")
+                        ),
+                    );
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if theme.button(ui, "Log out", false, true).clicked() {
+                        let uuid = account.uuid.clone();
+                        state.send(AppCommand::RemoveAccount { uuid });
+                    }
+                    if theme
+                        .button(
+                            ui,
+                            if is_active { "Active" } else { "Set active" },
+                            is_active,
+                            !is_active,
+                        )
+                        .clicked()
+                    {
+                        state.send(AppCommand::SetActiveAccount {
+                            uuid: account.uuid.clone(),
+                        });
+                    }
+                });
+            });
+        });
+}

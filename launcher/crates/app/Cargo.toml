@@ -17,6 +17,9 @@ auth = { workspace = true }
 downloads = { workspace = true }
 minecraft = { workspace = true }
 modpacks = { workspace = true }
+url = { workspace = true }
+uuid = { workspace = true }
+zip = { workspace = true }
 thiserror = { workspace = true }
 chrono = { workspace = true }
 serde = { workspace = true }
@@ -26,4 +29,3 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tokio = { workspace = true }
 eframe = "0.38"
 egui = "0.38"
-egui_extras = "0.38"
