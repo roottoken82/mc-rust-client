@@ -6,7 +6,7 @@ use rosty_core::model::{JavaSource, LoaderKind, Profile};
 
 use crate::pages::{empty_card, muted, page_header};
 use crate::skin_render;
-use crate::state::{AppCommand, AppState, BannerKind, Page};
+use crate::state::{AppCommand, AppState, BannerKind, Page, PreviewSkinKind};
 use crate::theme::Theme;
 use crate::ui::{anim, is_narrow, responsive_two_columns};
 
@@ -299,41 +299,75 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
 
 fn home_skin_preview(ui: &mut Ui, state: &mut AppState, size: egui::Vec2) {
     let theme = state.theme;
-    let preview_id = state.home_preview_skin_id();
-    let variant = preview_id
-        .as_deref()
-        .and_then(|id| state.skin_store.entry(id))
-        .map(|entry| entry.variant)
-        .unwrap_or_default();
-    let texture = preview_id.as_deref().and_then(|id| state.skin_texture(id));
-    let skin_ref = preview_id.as_deref().zip(texture.as_ref());
+    let preview = state.resolve_preview_skin(None);
     let show_layers = state.skin_show_layers;
     skin_render::show(
         ui,
         &mut state.skin_viewer,
-        skin_ref,
-        variant,
+        Some((&preview.id, &preview.texture)),
+        preview.variant,
         show_layers,
         size,
         &theme,
     );
     ui.add_space(4.0);
-    if let Some(id) = preview_id
-        && let Some(entry) = state.skin_store.entry(&id).cloned()
-    {
-        let applied = entry.is_applied_to(state.active_uuid.as_deref());
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(&entry.name)
-                    .size(12.0)
-                    .color(theme.text_secondary),
-            );
-            if applied {
-                theme.badge(ui, "Applied to account", theme.success);
-            } else {
-                theme.badge(ui, "Local preview only", theme.text_secondary);
+    match preview.kind {
+        PreviewSkinKind::DefaultSteve => {
+            let signed_in = state.active_uuid.is_some();
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Steve")
+                        .size(12.0)
+                        .strong()
+                        .color(theme.text),
+                );
+                if signed_in {
+                    muted(ui, &theme, "Default model");
+                } else {
+                    muted(ui, &theme, "No account connected");
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if theme.button(ui, "Sign in", false, true).clicked() {
+                            state.active_page = Page::Accounts;
+                        }
+                    });
+                }
+            });
+        }
+        PreviewSkinKind::GreyFallback => {
+            let name = preview
+                .entry_id
+                .as_deref()
+                .and_then(|id| state.skin_store.entry(id))
+                .map(|entry| entry.name.clone())
+                .unwrap_or_else(|| "Steve".to_string());
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(name)
+                        .size(12.0)
+                        .color(theme.text_secondary),
+                );
+                theme.badge(ui, "Fallback model", theme.text_secondary);
+            });
+        }
+        PreviewSkinKind::Account | PreviewSkinKind::Selected => {
+            if let Some(id) = preview.entry_id.as_deref()
+                && let Some(entry) = state.skin_store.entry(id).cloned()
+            {
+                let applied = entry.is_applied_to(state.active_uuid.as_deref());
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(&entry.name)
+                            .size(12.0)
+                            .color(theme.text_secondary),
+                    );
+                    if applied {
+                        theme.badge(ui, "Applied to account", theme.success);
+                    } else {
+                        theme.badge(ui, "Local preview only", theme.text_secondary);
+                    }
+                });
             }
-        });
+        }
     }
     muted(
         ui,

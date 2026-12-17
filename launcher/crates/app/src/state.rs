@@ -29,7 +29,10 @@ use uuid::Uuid;
 
 use crate::launch;
 use crate::skin_render::SkinViewerState;
-use crate::skins::{SkinStore, SkinTexture, SkinVariant, decode_png, front_thumbnail, upload_skin};
+use crate::skins::{
+    SkinEntry, SkinStore, SkinTexture, SkinVariant, decode_png, default_steve_shared,
+    front_thumbnail, grey_fallback_shared, upload_skin,
+};
 use crate::theme::{Theme, import_theme_json, validate_core_theme};
 use crate::ui::anim::Animations;
 
@@ -570,6 +573,30 @@ pub struct LocalModpack {
     pub name: String,
     pub path: PathBuf,
     pub bytes: u64,
+}
+
+/// Where the 3D preview model's texture came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewSkinKind {
+    /// Active account's applied library skin.
+    Account,
+    /// Locally selected skin preview.
+    Selected,
+    /// Procedurally generated default Steve model.
+    DefaultSteve,
+    /// Procedural grey model used when an expected PNG is missing or corrupt.
+    GreyFallback,
+}
+
+/// Always-renderable 3D preview selection: geometry must never collapse to a
+/// message, so every variant carries a concrete texture.
+#[derive(Debug, Clone)]
+pub struct PreviewSkin {
+    pub id: String,
+    pub texture: Arc<SkinTexture>,
+    pub variant: SkinVariant,
+    pub kind: PreviewSkinKind,
+    pub entry_id: Option<String>,
 }
 
 /// Mutable egui-side application state.
@@ -1387,31 +1414,58 @@ impl AppState {
         Some(handle)
     }
 
-    /// Skin shown on the home page: selected if present, otherwise the active
-    /// account's applied skin, then favorites, then any library skin.
-    pub fn home_preview_skin_id(&self) -> Option<String> {
-        if let Some(id) = &self.selected_skin
-            && self.skin_store.entry(id).is_some()
-        {
-            return Some(id.clone());
+    fn resolve_library_preview(
+        &mut self,
+        entry: SkinEntry,
+        kind: PreviewSkinKind,
+    ) -> PreviewSkin {
+        let texture = self.skin_texture(&entry.id);
+        build_preview_skin(entry, kind, texture)
+    }
+
+    /// Resolve the 3D model texture shown in a preview card. Never returns
+    /// `None`: a missing/corrupt PNG falls back to the procedural grey model,
+    /// and no account/local skin falls back to the generated default Steve.
+    ///
+    /// Priority: `preferred_local` (an explicit selection such as the Skins
+    /// page), then the signed-in account's applied skin, then the locally
+    /// selected skin, then default Steve, with grey as the corrupt-PNG fallback.
+    pub fn resolve_preview_skin(&mut self, preferred_local: Option<&str>) -> PreviewSkin {
+        if let Some(id) = preferred_local {
+            let entry = self.skin_store.entry(id).cloned();
+            return match entry {
+                Some(entry) => self.resolve_library_preview(entry, PreviewSkinKind::Selected),
+                None => PreviewSkin {
+                    id: "builtin:grey".to_string(),
+                    texture: grey_fallback_shared(),
+                    variant: SkinVariant::Classic,
+                    kind: PreviewSkinKind::GreyFallback,
+                    entry_id: None,
+                },
+            };
         }
-        if let Some(account) = &self.active_uuid
-            && let Some(entry) = self.skin_store.applied_for(account)
-        {
-            return Some(entry.id.clone());
+        let account_entry = self
+            .active_uuid
+            .clone()
+            .and_then(|account| self.skin_store.applied_for(&account).cloned());
+        if let Some(entry) = account_entry {
+            return self.resolve_library_preview(entry, PreviewSkinKind::Account);
         }
-        if let Some(entry) = self
-            .skin_store
-            .entries()
-            .iter()
-            .find(|entry| entry.favorite)
-        {
-            return Some(entry.id.clone());
+        let selected_entry = self
+            .selected_skin
+            .as_deref()
+            .and_then(|id| self.skin_store.entry(id))
+            .cloned();
+        if let Some(entry) = selected_entry {
+            return self.resolve_library_preview(entry, PreviewSkinKind::Selected);
         }
-        self.skin_store
-            .entries()
-            .first()
-            .map(|entry| entry.id.clone())
+        PreviewSkin {
+            id: "builtin:steve".to_string(),
+            texture: default_steve_shared(),
+            variant: SkinVariant::Classic,
+            kind: PreviewSkinKind::DefaultSteve,
+            entry_id: None,
+        }
     }
 
     /// Validate local prerequisites and queue an upload of the selected skin.
@@ -2903,9 +2957,58 @@ pub fn job_fraction(job: &DownloadJob) -> Option<f32> {
     job.progress.fraction()
 }
 
+/// Build the preview model result for a library entry. A missing/corrupt
+/// texture yields the procedural grey fallback instead of an error message.
+fn build_preview_skin(
+    entry: SkinEntry,
+    kind: PreviewSkinKind,
+    texture: Option<Arc<SkinTexture>>,
+) -> PreviewSkin {
+    match texture {
+        Some(texture) => PreviewSkin {
+            id: entry.id.clone(),
+            texture,
+            variant: entry.variant,
+            kind,
+            entry_id: Some(entry.id),
+        },
+        None => PreviewSkin {
+            id: "builtin:grey".to_string(),
+            texture: grey_fallback_shared(),
+            variant: entry.variant,
+            kind: PreviewSkinKind::GreyFallback,
+            entry_id: Some(entry.id),
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::parse_code_from_url;
+    use super::{build_preview_skin, parse_code_from_url, PreviewSkinKind, SkinEntry, SkinVariant};
+
+    #[test]
+    fn missing_or_corrupt_texture_uses_grey_fallback() {
+        let entry = SkinEntry {
+            id: "missing-skin".to_string(),
+            name: "Missing".to_string(),
+            variant: SkinVariant::Slim,
+            favorite: false,
+            applied_to: Vec::new(),
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+        };
+        let preview = build_preview_skin(entry.clone(), PreviewSkinKind::Account, None);
+        assert_eq!(preview.kind, PreviewSkinKind::GreyFallback);
+        assert_eq!(preview.id, "builtin:grey");
+        assert_eq!(preview.variant, SkinVariant::Slim);
+        assert_eq!(preview.entry_id.as_deref(), Some("missing-skin"));
+        assert_eq!(preview.texture.pixels().len(), 64 * 64 * 4);
+        assert!(preview.texture.pixels().chunks(4).any(|p| p[3] > 0));
+
+        let texture = crate::skins::grey_fallback_shared();
+        let preview = build_preview_skin(entry, PreviewSkinKind::Selected, Some(texture));
+        assert_eq!(preview.kind, PreviewSkinKind::Selected);
+        assert_eq!(preview.id, "missing-skin");
+    }
 
     #[test]
     fn parse_code_from_url_handles_query_fragment_and_percent_encoding() {

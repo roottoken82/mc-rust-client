@@ -8,7 +8,7 @@ Honest, up-to-date list of what is not done or cannot be verified here.
 |------|--------|
 | Rust workspace (8 crates) | ✅ 79 tests pass; `cargo check`/`test`/`clippy` clean; Windows (gnu) cross-compiles |
 | Launcher GUI | ✅ computer-control test: 8 pages render, navigation + resize verified (Linux WSLg/X11) |
-| Theme system (8 presets + custom) | ✅ GUI-QA: all presets switch, contrast-aware text, uniform gallery, persistence |
+| Theme system (10 presets + custom) | ✅ GUI-QA: all presets switch, contrast-aware text, uniform gallery, persistence |
 | Responsive layout | ✅ breakpoints, sidebar collapse, window size/pos persistence (GUI-verified) |
 | Skin manager + 3D model | 🟡 implemented + unit-tested; account upload needs a real token (not exercised) |
 | Java mod (common) | ✅ 19 tests pass (sync contract + config) |
@@ -30,6 +30,10 @@ Honest, up-to-date list of what is not done or cannot be verified here.
 - **CurseForge** — documented API subset; modpack import via `.mrpack` is the
   primary path.
 - **Settings profiles / preset export-import (in-game)** — partially implemented.
+- **Theme backdrop blur** — egui exposes no backdrop-blur pass. The Glass
+  preset approximates glassmorphism with layered translucent fills, a subtle
+  gradient sheen and hairline borders; Frutiger Aero uses glossy card sheens
+  and sky gradients.
 
 ## Offline / demo
 

@@ -145,10 +145,12 @@ class RostyConfigTest {
     @Test
     void presetColorsMatchRustThemeContract() {
         List<Theme> themes = Presets.builtinThemes();
-        assertEquals(8, themes.size());
+        assertEquals(10, themes.size());
         assertEquals(Presets.PRESET_IDS, themes.stream().map(t -> t.id).toList());
         assertEquals(Presets.PRESET_CLASSIC, themes.get(0).id);
         assertEquals(Presets.PRESET_PORCELAIN, themes.get(7).id);
+        assertEquals(Presets.PRESET_FRUTIGER_AERO, themes.get(8).id);
+        assertEquals(Presets.PRESET_GLASS, themes.get(9).id);
 
         // Spot-check semantic tokens against launcher/crates/core/src/theme.rs.
         Theme classic = Presets.classic();
@@ -204,6 +206,42 @@ class RostyConfigTest {
         assertEquals("#F5F3EF", porcelain.colors.background);
         assertEquals("#242424", porcelain.colors.text);
         assertEquals("#DC2626", porcelain.colors.error);
+
+        Theme aero = Presets.builtin(Presets.PRESET_FRUTIGER_AERO);
+        assertEquals("Frutiger Aero", aero.name);
+        assertEquals("#BDE3F5", aero.colors.background);
+        assertEquals("#D8EEF8", aero.colors.sidebar);
+        assertEquals("#EAF6FB", aero.colors.card);
+        assertEquals("#FFFFFF", aero.colors.elevated);
+        assertEquals("#0B3B54", aero.colors.text);
+        assertEquals("#4A7285", aero.colors.textSecondary);
+        assertEquals("#A8D4E8", aero.colors.border);
+        assertEquals("#3FA9F5", aero.colors.accentStart);
+        assertEquals("#7FE0C3", aero.colors.accentEnd);
+        assertEquals("#D2EEFA", aero.colors.hover);
+        assertEquals("#0B8ED0", aero.colors.focus);
+        assertEquals("#3FA9F5", aero.colors.selection);
+        assertEquals("#0E6B34", aero.colors.success);
+        assertEquals("#7A4D00", aero.colors.warning);
+        assertEquals("#B91C1C", aero.colors.error);
+
+        Theme glass = Presets.builtin(Presets.PRESET_GLASS);
+        assertEquals("Glass", glass.name);
+        assertEquals("#0F1117", glass.colors.background);
+        assertEquals("#161A24", glass.colors.sidebar);
+        assertEquals("#1C2230", glass.colors.card);
+        assertEquals("#242B3D", glass.colors.elevated);
+        assertEquals("#F4F6FB", glass.colors.text);
+        assertEquals("#9AA5B8", glass.colors.textSecondary);
+        assertEquals("#2E3648", glass.colors.border);
+        assertEquals("#5EEAD4", glass.colors.accentStart);
+        assertEquals("#818CF8", glass.colors.accentEnd);
+        assertEquals("#242B3D", glass.colors.hover);
+        assertEquals("#5EEAD4", glass.colors.focus);
+        assertEquals("#5EEAD4", glass.colors.selection);
+        assertEquals("#4ADE80", glass.colors.success);
+        assertEquals("#FBBF24", glass.colors.warning);
+        assertEquals("#F87171", glass.colors.error);
 
         assertTrue(classic.isBuiltin());
         assertNull(Presets.builtin("unknown"));

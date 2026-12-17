@@ -16,6 +16,8 @@ public final class Presets {
     public static final String PRESET_OCEANIC = "oceanic";
     public static final String PRESET_ULTRAVIOLET = "ultraviolet";
     public static final String PRESET_PORCELAIN = "porcelain";
+    public static final String PRESET_FRUTIGER_AERO = "frutiger_aero";
+    public static final String PRESET_GLASS = "glass";
 
     /** All built-in preset ids in display order. */
     public static final List<String> PRESET_IDS = List.of(
@@ -26,7 +28,9 @@ public final class Presets {
             PRESET_NORD,
             PRESET_OCEANIC,
             PRESET_ULTRAVIOLET,
-            PRESET_PORCELAIN
+            PRESET_PORCELAIN,
+            PRESET_FRUTIGER_AERO,
+            PRESET_GLASS
     );
 
     private Presets() {}
@@ -228,6 +232,50 @@ public final class Presets {
                             "#16A34A",
                             "#D97706",
                             "#DC2626"
+                    )
+            );
+            case PRESET_FRUTIGER_AERO -> new Theme(
+                    PRESET_FRUTIGER_AERO,
+                    "Frutiger Aero",
+                    PRESET_FRUTIGER_AERO,
+                    new ThemeColors(
+                            "#BDE3F5",
+                            "#D8EEF8",
+                            "#EAF6FB",
+                            "#FFFFFF",
+                            "#0B3B54",
+                            "#4A7285",
+                            "#A8D4E8",
+                            "#3FA9F5",
+                            "#7FE0C3",
+                            "#D2EEFA",
+                            "#0B8ED0",
+                            "#3FA9F5",
+                            "#0E6B34",
+                            "#7A4D00",
+                            "#B91C1C"
+                    )
+            );
+            case PRESET_GLASS -> new Theme(
+                    PRESET_GLASS,
+                    "Glass",
+                    PRESET_GLASS,
+                    new ThemeColors(
+                            "#0F1117",
+                            "#161A24",
+                            "#1C2230",
+                            "#242B3D",
+                            "#F4F6FB",
+                            "#9AA5B8",
+                            "#2E3648",
+                            "#5EEAD4",
+                            "#818CF8",
+                            "#242B3D",
+                            "#5EEAD4",
+                            "#5EEAD4",
+                            "#4ADE80",
+                            "#FBBF24",
+                            "#F87171"
                     )
             );
             default -> null;

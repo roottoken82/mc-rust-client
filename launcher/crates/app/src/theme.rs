@@ -11,12 +11,25 @@ use egui::style::{Selection, WidgetVisuals, Widgets};
 use egui::{
     Align2, Color32, Context, CornerRadius, CursorIcon, FontId, Frame, InnerResponse, Margin, Mesh,
     Painter, Rect, Response, RichText, Sense, Shadow, Stroke, StrokeKind, TextStyle, Ui, Visuals,
-    vec2,
+    pos2, vec2,
 };
 use rosty_core::theme::{self as core_theme, THEME_FORMAT, THEME_VERSION, Theme as CoreTheme};
 use serde::{Deserialize, Serialize};
 
 use crate::ui::anim;
+
+/// Per-preset visual treatment layered on top of the semantic color tokens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ThemeStyle {
+    #[default]
+    Standard,
+    /// Glossy 2000s look: sky gradients, highlighted cards, stronger shadows.
+    FrutigerAero,
+    /// Glassmorphism approximation. egui has no backdrop-blur pass, so this
+    /// uses a translucent frame fill layered with a subtle gradient, a light
+    /// top sheen and hairline inner borders instead of real blurred panels.
+    Glass,
+}
 
 /// Resolved launcher theme. Every field is one of the shared semantic tokens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +52,7 @@ pub struct Theme {
     pub success: Color32,
     pub warning: Color32,
     pub error: Color32,
+    pub style: ThemeStyle,
 }
 
 impl Default for Theme {
@@ -85,6 +99,12 @@ impl Theme {
             success: parse(&colors.success, fallback.success),
             warning: parse(&colors.warning, fallback.warning),
             error: parse(&colors.error, fallback.error),
+            style: ThemeStyle::Standard,
+        };
+        resolved.style = match theme.preset.as_deref() {
+            Some(preset) if preset == core_theme::PRESET_FRUTIGER_AERO => ThemeStyle::FrutigerAero,
+            Some(preset) if preset == core_theme::PRESET_GLASS => ThemeStyle::Glass,
+            _ => ThemeStyle::Standard,
         };
         // Rendered secondary text must remain readable on every theme surface
         // without mutating the user-specified palette tokens.
@@ -256,19 +276,111 @@ impl Theme {
         );
     }
 
+    /// Subtle gradient used behind selected items.
+    pub fn selection_gradient(&self, painter: &Painter, rect: Rect, corner_radius: f32) {
+        let start = mix(self.card_bg, self.accent_start, 0.28);
+        let end = mix(self.card_bg, self.accent_end, 0.28);
+        paint_gradient_rect(painter, rect, corner_radius, start, end);
+    }
+
+    fn card_radius(&self) -> u8 {
+        match self.style {
+            ThemeStyle::FrutigerAero => 14,
+            ThemeStyle::Glass => 12,
+            ThemeStyle::Standard => 12,
+        }
+    }
     /// Rounded card container with 16px padding and a subtle drop shadow.
-    pub fn card(&self) -> Frame {
-        Frame::new()
-            .fill(self.card_bg)
-            .stroke(Stroke::new(1.0, self.border_color))
-            .corner_radius(CornerRadius::same(12))
-            .inner_margin(Margin::same(16))
-            .shadow(Shadow {
+    ///
+    /// Frutiger Aero cards get a glossy top sheen, inner highlight and soft
+    /// blue shadow; Glass cards use a translucent fill, thin border, layered
+    /// gradient and hairline inner rim (egui has no real backdrop blur).
+    pub fn card(&self) -> CardFrame {
+        let radius = self.card_radius();
+        let fill = match self.style {
+            ThemeStyle::Glass => with_alpha(self.card_bg, 205),
+            _ => self.card_bg,
+        };
+        let stroke = match self.style {
+            ThemeStyle::FrutigerAero => Stroke::new(1.2, with_alpha(self.border_color, 235)),
+            ThemeStyle::Glass => Stroke::new(
+                0.8,
+                with_alpha(mix(self.border_color, self.text, 0.18), 190),
+            ),
+            ThemeStyle::Standard => Stroke::new(1.0, self.border_color),
+        };
+        let shadow = match self.style {
+            ThemeStyle::FrutigerAero => Shadow {
+                offset: [0, 4],
+                blur: 18,
+                spread: 0,
+                color: with_alpha(mix(self.shadow_color(), self.accent_start, 0.25), 120),
+            },
+            ThemeStyle::Glass => Shadow {
+                offset: [0, 6],
+                blur: 24,
+                spread: 0,
+                color: with_alpha(Color32::BLACK, 90),
+            },
+            ThemeStyle::Standard => Shadow {
                 offset: [0, 3],
                 blur: 12,
                 spread: 0,
                 color: self.shadow_color(),
-            })
+            },
+        };
+        CardFrame {
+            theme: *self,
+            frame: Frame::new()
+                .fill(fill)
+                .stroke(stroke)
+                .corner_radius(CornerRadius::same(radius))
+                .inner_margin(Margin::same(16))
+                .shadow(shadow),
+        }
+    }
+
+    /// Paint the styled page background behind page content.
+    pub fn paint_page_background(&self, ui: &Ui) {
+        let rect = ui.max_rect();
+        match self.style {
+            ThemeStyle::FrutigerAero => {
+                let bottom = mix(self.background, self.elevated, 0.55);
+                ui.painter()
+                    .add(vertical_gradient_shape(rect, self.background, bottom));
+                let gloss_height = (rect.height() * 0.18).clamp(0.0, 180.0);
+                ui.painter().add(egui::Shape::Rect(RectShape::filled(
+                    Rect::from_min_size(rect.min, vec2(rect.width(), gloss_height)),
+                    CornerRadius::ZERO,
+                    with_alpha(Color32::WHITE, 28),
+                )));
+            }
+            ThemeStyle::Glass => {
+                let top = mix(self.background, self.accent_start, 0.10);
+                let bottom = mix(self.background, self.accent_end, 0.08);
+                ui.painter()
+                    .add(vertical_gradient_shape(rect, top, bottom));
+            }
+            ThemeStyle::Standard => {}
+        }
+    }
+
+    /// Paint the styled sidebar background behind navigation items.
+    pub fn paint_sidebar_background(&self, ui: &Ui) {
+        let rect = ui.max_rect();
+        match self.style {
+            ThemeStyle::FrutigerAero => {
+                let top = mix(self.sidebar, self.elevated, 0.35);
+                ui.painter()
+                    .add(vertical_gradient_shape(rect, top, self.sidebar));
+            }
+            ThemeStyle::Glass => {
+                let bottom = mix(self.sidebar, self.background, 0.45);
+                ui.painter()
+                    .add(vertical_gradient_shape(rect, self.sidebar, bottom));
+            }
+            ThemeStyle::Standard => {}
+        }
     }
 
     /// Card container that scales up subtly while the pointer is over it.
@@ -295,17 +407,44 @@ impl Theme {
 
     /// Modal dialog frame with card styling and a stronger shadow.
     pub fn modal_frame(&self) -> Frame {
-        Frame::new()
-            .fill(self.card_bg)
-            .stroke(Stroke::new(1.0, mix(self.border_color, self.focus, 0.35)))
-            .corner_radius(CornerRadius::same(14))
-            .inner_margin(Margin::same(18))
-            .shadow(Shadow {
-                offset: [0, 8],
-                blur: 24,
-                spread: 0,
-                color: self.shadow_color(),
-            })
+        match self.style {
+            ThemeStyle::FrutigerAero => Frame::new()
+                .fill(self.elevated)
+                .stroke(Stroke::new(1.2, self.border_color))
+                .corner_radius(CornerRadius::same(16))
+                .inner_margin(Margin::same(18))
+                .shadow(Shadow {
+                    offset: [0, 10],
+                    blur: 28,
+                    spread: 0,
+                    color: with_alpha(mix(self.shadow_color(), self.accent_start, 0.25), 130),
+                }),
+            ThemeStyle::Glass => Frame::new()
+                .fill(with_alpha(self.card_bg, 232))
+                .stroke(Stroke::new(
+                    0.8,
+                    with_alpha(mix(self.border_color, self.text, 0.2), 210),
+                ))
+                .corner_radius(CornerRadius::same(14))
+                .inner_margin(Margin::same(18))
+                .shadow(Shadow {
+                    offset: [0, 8],
+                    blur: 24,
+                    spread: 0,
+                    color: with_alpha(Color32::BLACK, 110),
+                }),
+            ThemeStyle::Standard => Frame::new()
+                .fill(self.card_bg)
+                .stroke(Stroke::new(1.0, mix(self.border_color, self.focus, 0.35)))
+                .corner_radius(CornerRadius::same(14))
+                .inner_margin(Margin::same(18))
+                .shadow(Shadow {
+                    offset: [0, 8],
+                    blur: 24,
+                    spread: 0,
+                    color: self.shadow_color(),
+                }),
+        }
     }
 
     /// Sidebar panel container.
@@ -738,6 +877,132 @@ impl Theme {
     }
 }
 
+/// Card container returned by [`Theme::card`]. For styled presets it inserts
+/// background-only decoration shapes behind the card content.
+pub struct CardFrame {
+    theme: Theme,
+    frame: Frame,
+}
+
+impl CardFrame {
+    pub fn show<R>(
+        self,
+        ui: &mut Ui,
+        add_contents: impl FnOnce(&mut Ui) -> R,
+    ) -> InnerResponse<R> {
+        if self.theme.style == ThemeStyle::Standard {
+            return self.frame.show(ui, add_contents);
+        }
+        let CardFrame { theme, frame } = self;
+        let mut prepared = frame.begin(ui);
+        // Reserve a paint slot after the frame fill but before child content.
+        let decoration_idx = ui.painter().add(egui::Shape::Noop);
+        let inner = add_contents(&mut prepared.content_ui);
+        let response = prepared.end(ui);
+        ui.painter()
+            .set(decoration_idx, card_decoration(&theme, response.rect));
+        InnerResponse::new(inner, response)
+    }
+}
+
+fn card_decoration(theme: &Theme, rect: Rect) -> egui::Shape {
+    let radius = theme.card_radius();
+    let inner = rect.shrink(1.0);
+    if inner.width() <= 4.0 || inner.height() <= 4.0 {
+        return egui::Shape::Noop;
+    }
+    match theme.style {
+        ThemeStyle::FrutigerAero => {
+            let sheen_height = (inner.height() * 0.38).clamp(6.0, 34.0);
+            let sheen_rect = Rect::from_min_size(
+                inner.min + vec2(1.0, 1.0),
+                vec2((inner.width() - 2.0).max(0.0), sheen_height),
+            );
+            let sheen = RectShape::filled(
+                sheen_rect,
+                CornerRadius {
+                    nw: radius.saturating_sub(1),
+                    ne: radius.saturating_sub(1),
+                    sw: 8,
+                    se: 8,
+                },
+                with_alpha(Color32::WHITE, 96),
+            );
+            let inset = radius as f32 + 2.0;
+            let highlight = RectShape::filled(
+                Rect::from_min_size(
+                    inner.min + vec2(inset, 1.5),
+                    vec2((inner.width() - inset * 2.0).max(0.0), 1.5),
+                ),
+                CornerRadius::same(1),
+                with_alpha(Color32::WHITE, 185),
+            );
+            let bottom_shade = RectShape::filled(
+                Rect::from_min_max(
+                    pos2(inner.left() + 2.0, inner.bottom() - 7.0),
+                    pos2(inner.right() - 2.0, inner.bottom() - 1.0),
+                ),
+                CornerRadius {
+                    nw: 8,
+                    ne: 8,
+                    sw: radius.saturating_sub(1),
+                    se: radius.saturating_sub(1),
+                },
+                with_alpha(theme.background, 32),
+            );
+            egui::Shape::Vec(vec![
+                egui::Shape::Rect(bottom_shade),
+                egui::Shape::Rect(sheen),
+                egui::Shape::Rect(highlight),
+            ])
+        }
+        ThemeStyle::Glass => {
+            // egui has no backdrop blur; approximate glass with a translucent
+            // fill plus layered gradient, sheen and a hairline inner rim.
+            let mut shapes = Vec::new();
+            if let Some(gradient) = gradient_mesh_shape(
+                inner,
+                radius as f32,
+                with_alpha(theme.accent_start, 22),
+                with_alpha(theme.accent_end, 10),
+                0.0,
+            ) {
+                shapes.push(gradient);
+            }
+            let sheen_height = (inner.height() * 0.28).clamp(4.0, 24.0);
+            shapes.push(egui::Shape::Rect(RectShape::filled(
+                Rect::from_min_size(inner.min, vec2(inner.width(), sheen_height)),
+                CornerRadius {
+                    nw: radius,
+                    ne: radius,
+                    sw: 4,
+                    se: 4,
+                },
+                with_alpha(Color32::WHITE, 16),
+            )));
+            shapes.push(egui::Shape::Rect(RectShape::stroke(
+                inner,
+                CornerRadius::same(radius),
+                Stroke::new(0.7, with_alpha(theme.text, 34)),
+                StrokeKind::Inside,
+            )));
+            egui::Shape::Vec(shapes)
+        }
+        ThemeStyle::Standard => egui::Shape::Noop,
+    }
+}
+
+fn vertical_gradient_shape(rect: Rect, top: Color32, bottom: Color32) -> egui::Shape {
+    let mut mesh = Mesh::default();
+    mesh.colored_vertex(rect.left_top(), top);
+    mesh.colored_vertex(rect.right_top(), top);
+    mesh.colored_vertex(rect.right_bottom(), bottom);
+    mesh.colored_vertex(rect.left_bottom(), bottom);
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    egui::Shape::mesh(mesh)
+}
+
 fn classic_ui_theme() -> &'static Theme {
     static CLASSIC: LazyLock<Theme> = LazyLock::new(|| {
         let classic = core_theme::classic();
@@ -759,6 +1024,7 @@ fn classic_ui_theme() -> &'static Theme {
             success: parse(&colors.success),
             warning: parse(&colors.warning),
             error: parse(&colors.error),
+            style: ThemeStyle::Standard,
         }
     });
     &CLASSIC
@@ -868,17 +1134,16 @@ pub fn paint_gradient_rect(
     paint_gradient_rect_phase(painter, rect, corner_radius, start, end, 0.0);
 }
 
-/// Paint a horizontal gradient whose color stops drift subtly with `phase`.
-pub fn paint_gradient_rect_phase(
-    painter: &Painter,
+/// Build a horizontal rounded-rect gradient mesh, or `None` for empty rects.
+fn gradient_mesh_shape(
     rect: Rect,
     corner_radius: f32,
     start: Color32,
     end: Color32,
     phase: f32,
-) {
+) -> Option<egui::Shape> {
     if rect.width() <= 0.0 || rect.height() <= 0.0 {
-        return;
+        return None;
     }
     let radius = corner_radius
         .max(0.0)
@@ -929,7 +1194,21 @@ pub fn paint_gradient_rect_phase(
         let b = 1 + ((i + 1) % perimeter) as u32;
         mesh.add_triangle(0, a, b);
     }
-    painter.add(egui::Shape::mesh(mesh));
+    Some(egui::Shape::mesh(mesh))
+}
+
+/// Paint a horizontal gradient whose color stops drift subtly with `phase`.
+pub fn paint_gradient_rect_phase(
+    painter: &Painter,
+    rect: Rect,
+    corner_radius: f32,
+    start: Color32,
+    end: Color32,
+    phase: f32,
+) {
+    if let Some(shape) = gradient_mesh_shape(rect, corner_radius, start, end, phase) {
+        painter.add(shape);
+    }
 }
 
 /// Add an alpha channel to a theme color.
@@ -1137,6 +1416,82 @@ mod tests {
     }
 
     #[test]
+    fn new_presets_tokens_style_and_contrast_match_contract() {
+        let aero = builtin("frutiger_aero").expect("frutiger aero preset");
+        assert_eq!(aero.name, "Frutiger Aero");
+        assert_eq!(aero.colors.background, "#BDE3F5");
+        assert_eq!(aero.colors.sidebar, "#D8EEF8");
+        assert_eq!(aero.colors.card, "#EAF6FB");
+        assert_eq!(aero.colors.elevated, "#FFFFFF");
+        assert_eq!(aero.colors.text, "#0B3B54");
+        assert_eq!(aero.colors.text_secondary, "#4A7285");
+        assert_eq!(aero.colors.border, "#A8D4E8");
+        assert_eq!(aero.colors.accent_start, "#3FA9F5");
+        assert_eq!(aero.colors.accent_end, "#7FE0C3");
+        assert_eq!(aero.colors.hover, "#D2EEFA");
+        assert_eq!(aero.colors.focus, "#0B8ED0");
+        assert_eq!(aero.colors.selection, "#3FA9F5");
+        let aero_ui = Theme::from_core(&aero);
+        assert_eq!(aero_ui.style, ThemeStyle::FrutigerAero);
+        for color in [aero_ui.success, aero_ui.warning, aero_ui.error] {
+            for surface in [
+                aero_ui.background,
+                aero_ui.sidebar,
+                aero_ui.card_bg,
+                aero_ui.elevated,
+            ] {
+                let ratio = contrast_ratio(color, surface);
+                assert!(ratio >= MIN_TEXT_CONTRAST, "aero contrast {ratio:.2}");
+            }
+        }
+        for surface in [
+            aero_ui.background,
+            aero_ui.sidebar,
+            aero_ui.card_bg,
+            aero_ui.elevated,
+        ] {
+            let ratio = contrast_ratio(aero_ui.text_secondary, surface);
+            assert!(ratio >= MIN_TEXT_CONTRAST, "aero secondary contrast {ratio:.2}");
+        }
+
+        let glass = builtin("glass").expect("glass preset");
+        assert_eq!(glass.name, "Glass");
+        assert_eq!(glass.colors.background, "#0F1117");
+        assert_eq!(glass.colors.sidebar, "#161A24");
+        assert_eq!(glass.colors.card, "#1C2230");
+        assert_eq!(glass.colors.elevated, "#242B3D");
+        assert_eq!(glass.colors.text, "#F4F6FB");
+        assert_eq!(glass.colors.text_secondary, "#9AA5B8");
+        assert_eq!(glass.colors.border, "#2E3648");
+        assert_eq!(glass.colors.accent_start, "#5EEAD4");
+        assert_eq!(glass.colors.accent_end, "#818CF8");
+        assert_eq!(glass.colors.hover, "#242B3D");
+        assert_eq!(glass.colors.focus, "#5EEAD4");
+        assert_eq!(glass.colors.selection, "#5EEAD4");
+        let glass_ui = Theme::from_core(&glass);
+        assert_eq!(glass_ui.style, ThemeStyle::Glass);
+        for color in [glass_ui.success, glass_ui.warning, glass_ui.error] {
+            for surface in [
+                glass_ui.background,
+                glass_ui.sidebar,
+                glass_ui.card_bg,
+                glass_ui.elevated,
+            ] {
+                let ratio = contrast_ratio(color, surface);
+                assert!(ratio >= MIN_TEXT_CONTRAST, "glass contrast {ratio:.2}");
+            }
+        }
+        assert_eq!(
+            Theme::from_core(&builtin("classic").unwrap()).style,
+            ThemeStyle::Standard
+        );
+        assert_eq!(
+            &PRESET_IDS[PRESET_IDS.len() - 2..],
+            &["frutiger_aero", "glass"]
+        );
+    }
+
+    #[test]
     fn accent_and_selection_text_are_contrast_aware() {
         let classic = Theme::from_core(&builtin("classic").unwrap());
         let porcelain = Theme::from_core(&builtin("porcelain").unwrap());
@@ -1144,6 +1499,31 @@ mod tests {
         assert!(contrast_ratio(porcelain.accent_text(), porcelain.accent_end) >= 4.5);
         assert!(contrast_ratio(classic.selection_text(), classic.selection) >= 4.5);
         assert!(contrast_ratio(porcelain.selection_text(), porcelain.selection) >= 4.5);
+    }
+
+    #[test]
+    fn styled_cards_and_backgrounds_render_headlessly() {
+        for id in ["classic", "frutiger_aero", "glass"] {
+            let ui_theme = Theme::from_core(&builtin(id).unwrap());
+            let ctx = egui::Context::default();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))),
+                    ..Default::default()
+                },
+                |ui| {
+                    ui_theme.paint_page_background(ui);
+                    ui_theme.paint_sidebar_background(ui);
+                    ui_theme.card().show(ui, |ui| {
+                        ui.label("styled card");
+                    });
+                    ui_theme.hover_card(ui, |ui| {
+                        ui.label("hover card");
+                    });
+                },
+            );
+            output.textures_delta.clear();
+        }
     }
 
     #[test]
