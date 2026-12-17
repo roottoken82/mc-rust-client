@@ -8,6 +8,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock};
 
 use chrono::Utc;
 use image::codecs::png::{CompressionType, FilterType as PngFilterType, PngEncoder};
@@ -124,6 +125,151 @@ impl SkinTexture {
             self.pixels[idx + 3],
         ]
     }
+}
+
+/// Fill an axis-aligned rectangle in the 64x64 RGBA skin image.
+fn fill_skin_rect(
+    pixels: &mut [u8],
+    x: usize,
+    y: usize,
+    width: usize,
+    height: usize,
+    color: [u8; 4],
+) {
+    for row in y..y + height {
+        for col in x..x + width {
+            let idx = (row * SKIN_SIZE + col) * 4;
+            pixels[idx..idx + 4].copy_from_slice(&color);
+        }
+    }
+}
+
+/// Paint all six faces of one cuboid in the standard Minecraft box UV layout:
+/// top/bottom strips plus right/front/left/back side faces.
+#[allow(clippy::too_many_arguments)]
+fn paint_cuboid_uv(
+    pixels: &mut [u8],
+    u0: usize,
+    v0: usize,
+    w: usize,
+    h: usize,
+    d: usize,
+    top: [u8; 4],
+    bottom: [u8; 4],
+    right: [u8; 4],
+    front: [u8; 4],
+    left: [u8; 4],
+    back: [u8; 4],
+) {
+    fill_skin_rect(pixels, u0 + d, v0, w, d, top);
+    fill_skin_rect(pixels, u0 + d + w, v0, w, d, bottom);
+    fill_skin_rect(pixels, u0, v0 + d, d, h, right);
+    fill_skin_rect(pixels, u0 + d, v0 + d, w, h, front);
+    fill_skin_rect(pixels, u0 + d + w, v0 + d, d, h, left);
+    fill_skin_rect(pixels, u0 + d + w + d, v0 + d, w, h, back);
+}
+
+/// Paint a horizontal band across the four side faces of a cuboid (sleeves,
+/// shoes and other per-limb color breaks).
+#[allow(clippy::too_many_arguments)]
+fn paint_cuboid_side_band(
+    pixels: &mut [u8],
+    u0: usize,
+    v0: usize,
+    w: usize,
+    d: usize,
+    y_offset: usize,
+    band_height: usize,
+    color: [u8; 4],
+) {
+    let y = v0 + d + y_offset;
+    fill_skin_rect(pixels, u0, y, d, band_height, color);
+    fill_skin_rect(pixels, u0 + d, y, w, band_height, color);
+    fill_skin_rect(pixels, u0 + d + w, y, d, band_height, color);
+    fill_skin_rect(pixels, u0 + d + w + d, y, w, band_height, color);
+}
+
+/// Offline, procedurally generated default humanoid skin (our own generic
+/// blocky look, not Mojang's copyrighted Steve texture). Fills the standard
+/// 64x64 base UV regions with skin-tone, dark hair/eyes, blue shirt and jeans.
+pub fn default_steve_texture() -> SkinTexture {
+    const SKIN: [u8; 4] = [193, 145, 113, 255];
+    const HAIR: [u8; 4] = [54, 37, 24, 255];
+    const EYE: [u8; 4] = [33, 31, 35, 255];
+    const SHIRT: [u8; 4] = [42, 108, 198, 255];
+    const JEANS: [u8; 4] = [48, 74, 128, 255];
+    const SHOES: [u8; 4] = [58, 56, 62, 255];
+
+    let mut pixels = vec![0u8; SKIN_SIZE * SKIN_SIZE * 4];
+    // Head (8x8x8 at 0,0).
+    paint_cuboid_uv(
+        &mut pixels, 0, 0, 8, 8, 8, SKIN, SKIN, SKIN, SKIN, SKIN, SKIN,
+    );
+    paint_cuboid_side_band(&mut pixels, 0, 0, 8, 8, 0, 2, HAIR);
+    fill_skin_rect(&mut pixels, 24, 8, 8, 6, HAIR);
+    fill_skin_rect(&mut pixels, 9, 12, 2, 2, EYE);
+    fill_skin_rect(&mut pixels, 13, 12, 2, 2, EYE);
+    fill_skin_rect(&mut pixels, 11, 14, 2, 1, HAIR);
+    // Body (8x12x4 at 16,16).
+    paint_cuboid_uv(
+        &mut pixels, 16, 16, 8, 12, 4, SHIRT, SHIRT, SHIRT, SHIRT, SHIRT, SHIRT,
+    );
+    // Right arm (at 40,16) and left arm (at 32,48): shirt sleeves, skin hands.
+    for (u0, v0) in [(40, 16), (32, 48)] {
+        paint_cuboid_uv(
+            &mut pixels, u0, v0, 4, 12, 4, SHIRT, SKIN, SHIRT, SHIRT, SHIRT, SHIRT,
+        );
+        paint_cuboid_side_band(&mut pixels, u0, v0, 4, 4, 4, 8, SKIN);
+    }
+    // Right leg (at 0,16) and left leg (at 16,48): jeans with dark shoes.
+    for (u0, v0) in [(0, 16), (16, 48)] {
+        paint_cuboid_uv(
+            &mut pixels, u0, v0, 4, 12, 4, JEANS, SHOES, JEANS, JEANS, JEANS, JEANS,
+        );
+        paint_cuboid_side_band(&mut pixels, u0, v0, 4, 4, 10, 2, SHOES);
+    }
+    SkinTexture { pixels }
+}
+
+/// Offline grey fallback humanoid skin. Base cuboids are opaque mid-grey and
+/// the full outer layer (hat/jacket/sleeves/pants) is a lighter translucent
+/// grey so the second geometry layer stays visible without any external asset.
+pub fn grey_fallback_texture() -> SkinTexture {
+    const BASE: [u8; 4] = [128, 132, 140, 255];
+    const OUTER: [u8; 4] = [176, 181, 190, 190];
+    let mut pixels = vec![0u8; SKIN_SIZE * SKIN_SIZE * 4];
+    let parts = [
+        // (u_base, v_base, u_outer, v_outer, w, h, d)
+        (0, 0, 32, 0, 8, 8, 8),
+        (16, 16, 16, 32, 8, 12, 4),
+        (40, 16, 40, 32, 4, 12, 4),
+        (32, 48, 48, 48, 4, 12, 4),
+        (0, 16, 0, 32, 4, 12, 4),
+        (16, 48, 0, 48, 4, 12, 4),
+    ];
+    for (u0, v0, ou0, ov0, w, h, d) in parts {
+        paint_cuboid_uv(
+            &mut pixels, u0, v0, w, h, d, BASE, BASE, BASE, BASE, BASE, BASE,
+        );
+        paint_cuboid_uv(
+            &mut pixels, ou0, ov0, w, h, d, OUTER, OUTER, OUTER, OUTER, OUTER, OUTER,
+        );
+    }
+    SkinTexture { pixels }
+}
+
+/// Shared default Steve texture for the 3D preview.
+pub fn default_steve_shared() -> Arc<SkinTexture> {
+    static STEVE: LazyLock<Arc<SkinTexture>> =
+        LazyLock::new(|| Arc::new(default_steve_texture()));
+    Arc::clone(&STEVE)
+}
+
+/// Shared grey fallback texture for missing/corrupt skins.
+pub fn grey_fallback_shared() -> Arc<SkinTexture> {
+    static GREY: LazyLock<Arc<SkinTexture>> =
+        LazyLock::new(|| Arc::new(grey_fallback_texture()));
+    Arc::clone(&GREY)
 }
 
 /// Persisted local skin library rooted at `<data_dir>/skins`.
@@ -804,5 +950,24 @@ mod tests {
         let texture = decode_png(&png).unwrap();
         let thumb = front_thumbnail(&texture, SkinVariant::Classic);
         assert_eq!(thumb.resolution(), [64, 128]);
+    }
+
+    #[test]
+    fn generated_textures_cover_base_and_outer_uv_regions() {
+        let steve = default_steve_texture();
+        assert_eq!(steve.sample(8.0, 8.0), [54, 37, 24, 255], "hair");
+        assert_eq!(steve.sample(12.0, 10.0), [193, 145, 113, 255], "face");
+        assert_eq!(steve.sample(20.0, 20.0), [42, 108, 198, 255], "shirt");
+        assert_eq!(steve.sample(44.0, 28.0), [193, 145, 113, 255], "hand");
+        assert_eq!(steve.sample(4.0, 20.0), [48, 74, 128, 255], "jeans");
+
+        let grey = grey_fallback_texture();
+        assert_eq!(grey.sample(20.0, 20.0), [128, 132, 140, 255], "grey base");
+        assert_eq!(
+            grey.sample(40.0, 8.0),
+            [176, 181, 190, 190],
+            "outer hat layer"
+        );
+        assert_eq!(grey.sample(24.0, 40.0), [176, 181, 190, 190], "jacket layer");
     }
 }

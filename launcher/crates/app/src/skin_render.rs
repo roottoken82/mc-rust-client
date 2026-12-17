@@ -15,8 +15,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use egui::{
-    Align2, Color32, ColorImage, CornerRadius, CursorIcon, FontId, Painter, Rect, Sense, Stroke,
-    StrokeKind, TextureHandle, TextureOptions, Ui, pos2, vec2,
+    Color32, ColorImage, CornerRadius, CursorIcon, Rect, Sense, Stroke, StrokeKind, TextureHandle,
+    TextureOptions, Ui, pos2,
 };
 
 use crate::skins::{SkinTexture, SkinVariant};
@@ -71,7 +71,8 @@ impl SkinViewerState {
 }
 
 /// Render an interactive 3D skin preview into an exact `size` rectangle.
-/// When `skin` is `None`, an error placeholder is shown instead.
+/// The geometry is always drawn: when `skin` is `None`, the procedural grey
+/// fallback texture is rendered instead of a placeholder message.
 #[allow(clippy::too_many_arguments)]
 pub fn show(
     ui: &mut Ui,
@@ -82,6 +83,18 @@ pub fn show(
     size: egui::Vec2,
     theme: &Theme,
 ) -> egui::Response {
+    let fallback_texture = skin
+        .is_none()
+        .then(crate::skins::grey_fallback_shared);
+    let (skin_id, skin_texture): (&str, &Arc<SkinTexture>) = match skin {
+        Some((id, texture)) => (id, texture),
+        None => (
+            "builtin:grey",
+            fallback_texture
+                .as_ref()
+                .expect("grey fallback texture created"),
+        ),
+    };
     let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, CornerRadius::same(10), theme.elevated);
@@ -123,25 +136,18 @@ pub fn show(
     });
 
     // Update the displayed skin, starting a crossfade when it changes.
-    let target_id = skin.map(|(id, _)| id.to_string());
+    let target_id = Some(skin_id.to_string());
     if target_id != viewer.current_id {
-        if viewer.current_texture.is_some() && skin.is_some() {
+        if viewer.current_texture.is_some() {
             viewer.previous_texture = viewer.current_texture.take();
             viewer.transition_start = viewer.anim_time;
         } else {
             viewer.previous_texture = None;
         }
         viewer.current_id = target_id;
-        viewer.current_texture = skin.map(|(_, texture)| Arc::clone(texture));
-    } else if let Some((_, texture)) = skin {
-        viewer.current_texture = Some(Arc::clone(texture));
     }
-
-    let Some(current_texture) = viewer.current_texture.clone() else {
-        draw_placeholder(&painter, rect, theme);
-        ui.ctx().request_repaint_after(Duration::from_millis(120));
-        return response;
-    };
+    viewer.current_texture = Some(Arc::clone(skin_texture));
+    let current_texture = Arc::clone(skin_texture);
 
     let transition_t = if viewer.previous_texture.is_some() {
         let raw =
@@ -211,32 +217,6 @@ pub fn show(
     );
     ui.ctx().request_repaint_after(Duration::from_millis(33));
     response
-}
-
-fn draw_placeholder(painter: &Painter, rect: Rect, theme: &Theme) {
-    let center = rect.center();
-    let fill = theme.soft(theme.text_secondary, 0.12);
-    let stroke = Stroke::new(1.0, theme.border());
-    let head = Rect::from_center_size(pos2(center.x, center.y - 42.0), vec2(42.0, 42.0));
-    let body = Rect::from_center_size(pos2(center.x, center.y + 22.0), vec2(64.0, 74.0));
-    painter.rect_filled(body, CornerRadius::same(8), fill);
-    painter.rect_stroke(body, CornerRadius::same(8), stroke, StrokeKind::Inside);
-    painter.rect_filled(head, CornerRadius::same(6), fill);
-    painter.rect_stroke(head, CornerRadius::same(6), stroke, StrokeKind::Inside);
-    painter.text(
-        pos2(center.x, rect.bottom() - 42.0),
-        Align2::CENTER_CENTER,
-        "No skin available",
-        FontId::proportional(14.0),
-        theme.text,
-    );
-    painter.text(
-        pos2(center.x, rect.bottom() - 22.0),
-        Align2::CENTER_CENTER,
-        "Import a PNG on the Skins page",
-        FontId::proportional(11.0),
-        theme.text_secondary,
-    );
 }
 
 #[derive(Clone, Copy)]
@@ -827,6 +807,65 @@ mod tests {
         };
         let rgba = render(&params, &skin);
         assert!(rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 0));
+    }
+
+    #[test]
+    fn missing_skin_renders_grey_3d_geometry_instead_of_message() {
+        let ctx = egui::Context::default();
+        let mut viewer = SkinViewerState::default();
+        let theme = Theme::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            show(
+                ui,
+                &mut viewer,
+                None,
+                SkinVariant::Classic,
+                true,
+                egui::vec2(180.0, 220.0),
+                &theme,
+            );
+        });
+        output.textures_delta.clear();
+        assert_eq!(viewer.current_id.as_deref(), Some("builtin:grey"));
+        assert!(viewer.current_texture.is_some());
+        assert!(
+            viewer
+                .scratch_rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| p[3] > 200)
+                .count()
+                > 1000
+        );
+    }
+
+    #[test]
+    fn generated_steve_and_grey_models_render_with_layers() {
+        for (skin, variant) in [
+            (crate::skins::default_steve_texture(), SkinVariant::Classic),
+            (crate::skins::grey_fallback_texture(), SkinVariant::Classic),
+            (crate::skins::grey_fallback_texture(), SkinVariant::Slim),
+        ] {
+            let params = RenderParams {
+                width: 180,
+                height: 220,
+                yaw: 0.5,
+                pitch: 0.1,
+                zoom: 1.0,
+                variant,
+                show_layers: true,
+                time: 0.4,
+            };
+            let rgba = render(&params, &skin);
+            let opaque = rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| p[3] > 200)
+                .count();
+            assert!(opaque > 1000, "expected visible 3D model, got {opaque}");
+        }
     }
 
     #[test]

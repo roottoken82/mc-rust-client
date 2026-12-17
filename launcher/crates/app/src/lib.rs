@@ -89,11 +89,13 @@ impl eframe::App for RostyApp {
             .show_separator_line(false)
             .frame(theme.sidebar_frame())
             .show(ui, |ui| {
+                theme.paint_sidebar_background(ui);
                 pages::sidebar(ui, &mut self.state, sidebar_width, auto_collapsed);
             });
         egui::CentralPanel::default()
             .frame(theme.page_frame())
             .show(ui, |ui| {
+                theme.paint_page_background(ui);
                 pages::route(ui, &mut self.state);
             });
         ui::toast::show(ui.ctx(), &mut self.state);

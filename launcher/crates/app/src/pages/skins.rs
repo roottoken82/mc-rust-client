@@ -58,25 +58,14 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
             });
             ui.add_space(6.0);
 
-            let preview_id = selected_id
-                .clone()
-                .or_else(|| state.home_preview_skin_id());
-            let variant = preview_id
-                .as_deref()
-                .and_then(|id| state.skin_store.entry(id))
-                .map(|entry| entry.variant)
-                .unwrap_or_default();
-            let texture = preview_id
-                .as_deref()
-                .and_then(|id| state.skin_texture(id));
-            let skin_ref = preview_id.as_deref().zip(texture.as_ref());
+            let preview = state.resolve_preview_skin(selected_id.as_deref());
             let show_layers = state.skin_show_layers;
             let width = ui.available_width();
             skin_render::show(
                 ui,
                 &mut state.skin_viewer,
-                skin_ref,
-                variant,
+                Some((&preview.id, &preview.texture)),
+                preview.variant,
                 show_layers,
                 vec2(width, width * 0.95),
                 &theme,

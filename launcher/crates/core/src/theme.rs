@@ -20,6 +20,8 @@ pub const PRESET_NORD: &str = "nord";
 pub const PRESET_OCEANIC: &str = "oceanic";
 pub const PRESET_ULTRAVIOLET: &str = "ultraviolet";
 pub const PRESET_PORCELAIN: &str = "porcelain";
+pub const PRESET_FRUTIGER_AERO: &str = "frutiger_aero";
+pub const PRESET_GLASS: &str = "glass";
 
 /// All built-in preset ids in display order.
 pub const PRESET_IDS: &[&str] = &[
@@ -31,6 +33,8 @@ pub const PRESET_IDS: &[&str] = &[
     PRESET_OCEANIC,
     PRESET_ULTRAVIOLET,
     PRESET_PORCELAIN,
+    PRESET_FRUTIGER_AERO,
+    PRESET_GLASS,
 ];
 
 /// Semantic color tokens. All values are `#RRGGBB` (opaque).
@@ -219,6 +223,26 @@ pub fn builtin(id: &str) -> Option<Theme> {
                 "#F5F3EF", "#ECEAE4", "#FFFFFF", "#FAF9F7", "#242424", "#6E6A63", "#E3E0D8",
                 "#C54B32", "#EA7635", "#FAF9F7", "#C54B32", "#C54B32", "#16A34A", "#D97706",
                 "#DC2626",
+            ),
+        },
+        PRESET_FRUTIGER_AERO => Theme {
+            id: PRESET_FRUTIGER_AERO.to_string(),
+            name: "Frutiger Aero".to_string(),
+            preset: Some(PRESET_FRUTIGER_AERO.to_string()),
+            colors: ThemeColors::new(
+                "#BDE3F5", "#D8EEF8", "#EAF6FB", "#FFFFFF", "#0B3B54", "#4A7285", "#A8D4E8",
+                "#3FA9F5", "#7FE0C3", "#D2EEFA", "#0B8ED0", "#3FA9F5", "#0E6B34", "#7A4D00",
+                "#B91C1C",
+            ),
+        },
+        PRESET_GLASS => Theme {
+            id: PRESET_GLASS.to_string(),
+            name: "Glass".to_string(),
+            preset: Some(PRESET_GLASS.to_string()),
+            colors: ThemeColors::new(
+                "#0F1117", "#161A24", "#1C2230", "#242B3D", "#F4F6FB", "#9AA5B8", "#2E3648",
+                "#5EEAD4", "#818CF8", "#242B3D", "#5EEAD4", "#5EEAD4", "#4ADE80", "#FBBF24",
+                "#F87171",
             ),
         },
         _ => return None,
