@@ -1,5 +1,7 @@
-//! `auth` — Microsoft/Minecraft authentication via the device-code flow, with
-//! token refresh and encrypted at-rest token storage.
+//! `auth` — Microsoft/Minecraft authentication via the live.com auth-code
+//! flow (default, no app registration) or the Azure AD device-code flow when a
+//! client id is configured, with token refresh and encrypted at-rest token
+//! storage.
 //!
 //! CONTRACT: public surface used by the app. Tokens are never logged; the
 //! store encrypts with a machine key or an optional passphrase.
@@ -51,6 +53,18 @@ pub enum AuthError {
     NoClientId,
 }
 
+/// Which Microsoft OAuth endpoint issued an account's refresh token. Determines
+/// which token endpoint `refresh` must call.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TokenSource {
+    /// Azure AD device-code flow (`login.microsoftonline.com`).
+    #[default]
+    Azure,
+    /// Legacy live.com auth-code flow (`login.live.com`).
+    Live,
+}
+
 /// A completed login for one Minecraft account.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Account {
@@ -62,6 +76,10 @@ pub struct Account {
     pub refresh_token: String,
     pub xuid: String,
     pub expires_at: DateTime<Utc>,
+    /// Endpoint family that issued the refresh token (defaults to Azure for
+    /// stores written before the live.com flow existed).
+    #[serde(default)]
+    pub token_source: TokenSource,
 }
 
 impl fmt::Debug for Account {
@@ -73,6 +91,7 @@ impl fmt::Debug for Account {
             .field("refresh_token", &"<redacted>")
             .field("xuid", &self.xuid)
             .field("expires_at", &self.expires_at)
+            .field("token_source", &self.token_source)
             .finish()
     }
 }
@@ -515,10 +534,19 @@ impl TokenStore for FileTokenStore {
 const DEVICE_CODE_SCOPE: &str = "XboxLive.signin XboxLive.offline_access";
 const DEVICE_CODE_GRANT_TYPE: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
+/// Public client id used by the legacy login.live.com flow (same as MultiMC /
+/// Prism Launcher). Not a secret; requires no Azure app registration.
+const LIVE_CLIENT_ID: &str = "00000000402b5328";
+const LIVE_REDIRECT_URI: &str = "https://login.live.com/oauth20_desktop.srf";
+const LIVE_SCOPE_ENCODED: &str = "XboxLive.signin%20offline_access";
+const LIVE_REDIRECT_URI_ENCODED: &str = "https%3A%2F%2Flogin.live.com%2Foauth20_desktop.srf";
+
 #[derive(Debug, Clone)]
 struct Endpoints {
     device_code: String,
     token: String,
+    live_authorize: String,
+    live_token: String,
     xbl: String,
     xsts: String,
     mc_login: String,
@@ -532,6 +560,8 @@ impl Default for Endpoints {
             device_code: "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode"
                 .to_string(),
             token: "https://login.microsoftonline.com/consumers/oauth2/v2.0/token".to_string(),
+            live_authorize: "https://login.live.com/oauth20_authorize.srf".to_string(),
+            live_token: "https://login.live.com/oauth20_token.srf".to_string(),
             xbl: "https://user.auth.xboxlive.com/user/authenticate".to_string(),
             xsts: "https://xsts.auth.xboxlive.com/xsts/authorize".to_string(),
             mc_login: "https://api.minecraftservices.com/authentication/login_with_xbox"
@@ -656,7 +686,8 @@ fn parse_api_error(status: StatusCode, body: &str) -> AuthError {
 
 impl AuthManager {
     /// `client_id` is the Azure AD app registration (public client) the
-    /// operator owns. Pass `None` to read `ROSTY_MS_CLIENT_ID`.
+    /// operator owns. Pass `None` to read `ROSTY_MS_CLIENT_ID`. When absent,
+    /// the live.com auth-code flow is used and no error is raised.
     pub fn new(client: Client, store: Arc<dyn TokenStore>, client_id: Option<String>) -> Self {
         let client_id = client_id
             .or_else(|| std::env::var("ROSTY_MS_CLIENT_ID").ok())
@@ -669,6 +700,12 @@ impl AuthManager {
         }
     }
 
+    /// Whether an Azure AD client id is configured for the device-code flow.
+    /// When false, callers should use the live.com auth-code flow.
+    pub fn device_code_available(&self) -> bool {
+        !self.client_id.trim().is_empty()
+    }
+
     fn client_id(&self) -> Result<&str> {
         let id = self.client_id.trim();
         if id.is_empty() {
@@ -676,6 +713,59 @@ impl AuthManager {
         } else {
             Ok(id)
         }
+    }
+
+    /// Build the live.com authorization URL for the auth-code flow. Open it in
+    /// the user's browser; after sign-in they paste the redirected URL back
+    /// into [`AuthManager::complete_auth_code`].
+    pub async fn begin_auth_code(&self) -> Result<String> {
+        Ok(format!(
+            "{}?client_id={}&response_type=code&redirect_uri={}&scope={}",
+            self.endpoints.live_authorize,
+            LIVE_CLIENT_ID,
+            LIVE_REDIRECT_URI_ENCODED,
+            LIVE_SCOPE_ENCODED,
+        ))
+    }
+
+    /// Exchange the authorization code from the redirected URL for a
+    /// Minecraft account and persist it as active.
+    pub async fn complete_auth_code(&self, code: &str) -> Result<Account> {
+        let code = code.trim();
+        if code.is_empty() {
+            return Err(AuthError::Api {
+                error: "invalid_request".to_string(),
+                description: "authorization code is empty".to_string(),
+            });
+        }
+        let response = self
+            .client
+            .post(&self.endpoints.live_token)
+            .form(&[
+                ("client_id", LIVE_CLIENT_ID),
+                ("code", code),
+                ("grant_type", "authorization_code"),
+                ("redirect_uri", LIVE_REDIRECT_URI),
+            ])
+            .send()
+            .await?;
+        let status = response.status();
+        let body = response.text().await?;
+        if !status.is_success() {
+            return Err(parse_api_error(status, &body));
+        }
+        let token: MicrosoftTokenResponse = serde_json::from_str(&body)?;
+        if token.access_token.is_empty() {
+            return Err(AuthError::Api {
+                error: "invalid_response".to_string(),
+                description: "Microsoft token response has no access_token".to_string(),
+            });
+        }
+        let account = self
+            .complete_xbox_chain(token, None, TokenSource::Live)
+            .await?;
+        self.persist_account(&account, true)?;
+        Ok(account)
     }
 
     /// Begin the device-code flow; returns the code the user enters at
@@ -721,7 +811,9 @@ impl AuthManager {
                     description: "Microsoft token response has no access_token".to_string(),
                 });
             }
-            let account = self.complete_xbox_chain(token, None).await?;
+            let account = self
+                .complete_xbox_chain(token, None, TokenSource::Azure)
+                .await?;
             return Ok(PollOutcome::Succeeded(account));
         }
 
@@ -786,26 +878,43 @@ impl AuthManager {
         }
     }
 
-    /// Refresh an account's access token in place and persist it.
+    /// Refresh an account's access token in place and persist it. Routes to
+    /// `login.live.com` for accounts obtained via the auth-code flow and to the
+    /// Azure AD token endpoint for device-code accounts.
     pub async fn refresh(&self, account: &Account) -> Result<Account> {
-        let client_id = self.client_id()?.to_string();
         if account.refresh_token.is_empty() {
             return Err(AuthError::Api {
                 error: "invalid_request".to_string(),
                 description: "account has no refresh_token".to_string(),
             });
         }
-        let response = self
-            .client
-            .post(&self.endpoints.token)
-            .form(&[
-                ("client_id", client_id.as_str()),
-                ("grant_type", "refresh_token"),
-                ("refresh_token", account.refresh_token.as_str()),
-                ("scope", DEVICE_CODE_SCOPE),
-            ])
-            .send()
-            .await?;
+        let response = match account.token_source {
+            TokenSource::Live => {
+                self.client
+                    .post(&self.endpoints.live_token)
+                    .form(&[
+                        ("client_id", LIVE_CLIENT_ID),
+                        ("grant_type", "refresh_token"),
+                        ("refresh_token", account.refresh_token.as_str()),
+                        ("redirect_uri", LIVE_REDIRECT_URI),
+                    ])
+                    .send()
+                    .await?
+            }
+            TokenSource::Azure => {
+                let client_id = self.client_id()?.to_string();
+                self.client
+                    .post(&self.endpoints.token)
+                    .form(&[
+                        ("client_id", client_id.as_str()),
+                        ("grant_type", "refresh_token"),
+                        ("refresh_token", account.refresh_token.as_str()),
+                        ("scope", DEVICE_CODE_SCOPE),
+                    ])
+                    .send()
+                    .await?
+            }
+        };
         let status = response.status();
         let body = response.text().await?;
         if !status.is_success() {
@@ -819,7 +928,11 @@ impl AuthManager {
             });
         }
         let refreshed = self
-            .complete_xbox_chain(token, Some(account.refresh_token.clone()))
+            .complete_xbox_chain(
+                token,
+                Some(account.refresh_token.clone()),
+                account.token_source,
+            )
             .await?;
         self.persist_account(&refreshed, false)?;
         Ok(refreshed)
@@ -829,6 +942,7 @@ impl AuthManager {
         &self,
         ms_token: MicrosoftTokenResponse,
         fallback_refresh: Option<String>,
+        token_source: TokenSource,
     ) -> Result<Account> {
         let refresh_token = ms_token
             .refresh_token
@@ -965,6 +1079,7 @@ impl AuthManager {
             refresh_token,
             xuid,
             expires_at: Utc::now() + ChronoDuration::seconds(secs),
+            token_source,
         })
     }
 
@@ -1065,6 +1180,7 @@ mod tests {
             refresh_token: "super-secret-refresh-token".to_string(),
             xuid: "2535400000000000".to_string(),
             expires_at: Utc::now() + ChronoDuration::hours(1),
+            token_source: TokenSource::Azure,
         }
     }
 
@@ -1244,5 +1360,40 @@ mod tests {
         let manager = AuthManager::new(Client::new(), store, Some(String::new()));
         let err = manager.begin_device_code().await.unwrap_err();
         assert!(matches!(err, AuthError::NoClientId));
+    }
+
+    #[tokio::test]
+    async fn new_without_client_id_defaults_to_live_flow() {
+        let dir = TempDir::new("live-default");
+        let store = Arc::new(FileTokenStore::new(dir.path.join("accounts.enc")));
+        let manager = AuthManager::new(Client::new(), store, Some(String::new()));
+        assert!(!manager.device_code_available());
+        let url = manager.begin_auth_code().await.unwrap();
+        assert_eq!(
+            url,
+            "https://login.live.com/oauth20_authorize.srf?client_id=00000000402b5328&response_type=code&redirect_uri=https%3A%2F%2Flogin.live.com%2Foauth20_desktop.srf&scope=XboxLive.signin%20offline_access"
+        );
+    }
+
+    #[test]
+    fn account_without_token_source_defaults_to_azure() {
+        let raw = r#"{
+            "uuid": "0123456789abcdef0123456789abcdef",
+            "username": "Player",
+            "access_token": "a",
+            "refresh_token": "r",
+            "xuid": "1",
+            "expires_at": "2030-01-01T00:00:00Z"
+        }"#;
+        let account: Account = serde_json::from_str(raw).unwrap();
+        assert_eq!(account.token_source, TokenSource::Azure);
+        let live: Account = serde_json::from_str(
+            &raw.replace("\"xuid\"", "\"token_source\":\"live\",\"xuid\""),
+        )
+        .unwrap();
+        assert_eq!(live.token_source, TokenSource::Live);
+        let roundtrip: Account =
+            serde_json::from_str(&serde_json::to_string(&live).unwrap()).unwrap();
+        assert_eq!(roundtrip.token_source, TokenSource::Live);
     }
 }

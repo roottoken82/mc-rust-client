@@ -11,6 +11,7 @@ use crate::ui::{anim, is_narrow};
 
 pub fn show(ui: &mut Ui, state: &mut AppState) {
     let theme = state.theme;
+    let device_code_available = state.device_code_available();
     page_header(
         ui,
         &theme,
@@ -37,71 +38,117 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
             ui.horizontal(|ui| {
                 ui.spinner();
                 ui.label(
-                    RichText::new("Requesting a device code from Microsoft…")
-                        .size(13.0)
-                        .color(theme.text_secondary),
+                    RichText::new(if device_code_available {
+                        "Requesting a device code from Microsoft…"
+                    } else {
+                        "Preparing Microsoft sign-in…"
+                    })
+                    .size(13.0)
+                    .color(theme.text_secondary),
                 );
             });
         } else if let Some(flow) = state.auth_flow.clone() {
             match &flow.status {
-                AuthFlowStatus::Pending => {
+                AuthFlowStatus::AwaitingCode => {
                     ui.label(
-                        RichText::new("Enter this code at the verification page:")
-                            .size(13.0)
-                            .color(theme.text_secondary),
+                        RichText::new(
+                            "Complete sign-in in your browser, then paste the final redirected URL here.",
+                        )
+                        .size(13.0)
+                        .color(theme.text_secondary),
                     );
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(&flow.device.user_code)
-                                .size(30.0)
-                                .strong()
-                                .monospace()
-                                .color(theme.accent_end),
-                        );
-                        if theme.button(ui, "Copy code", false, true).clicked() {
-                            ui.ctx().copy_text(flow.device.user_code.clone());
-                        }
-                    });
-                    ui.add_space(6.0);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new("Verification URL").color(theme.text_secondary));
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(&flow.device.verification_uri)
-                                    .strong()
-                                    .color(theme.text),
-                            )
-                            .wrap(),
-                        );
-                        if theme.button(ui, "Copy URL", false, true).clicked() {
-                            ui.ctx().copy_text(flow.device.verification_uri.clone());
-                        }
-                    });
-                    if let Some(message) = &flow.device.message
-                        && !message.trim().is_empty()
-                    {
-                        muted(ui, &theme, message);
+                    if let Some(url) = &flow.auth_url {
+                        ui.add_space(4.0);
+                        ui.horizontal_wrapped(|ui| {
+                            muted(ui, &theme, url);
+                            if theme.button(ui, "Copy URL", false, true).clicked() {
+                                ui.ctx().copy_text(url.clone());
+                            }
+                        });
                     }
                     if let Some(message) = &flow.message {
                         muted(ui, &theme, message);
                     }
-                    let remaining = flow
-                        .device
-                        .expires_in
-                        .saturating_sub(flow.started.elapsed().as_secs());
+                    ui.add_space(6.0);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut state.auth_redirect_url)
+                            .hint_text("Paste the redirected URL here")
+                            .desired_width(f32::INFINITY),
+                    );
+                    ui.add_space(6.0);
+                    let has_url = !state.auth_redirect_url.trim().is_empty();
                     ui.horizontal(|ui| {
-                        ui.spinner();
-                        muted(
-                            ui,
-                            &theme,
-                            &format!(
-                                "Polling every {}s · code expires in {}s",
-                                flow.device.interval.max(1),
-                                remaining
-                            ),
-                        );
+                        if theme.button(ui, "Continue", has_url, has_url).clicked() && has_url {
+                            state.send(AppCommand::CompleteAuthCode {
+                                url: state.auth_redirect_url.clone(),
+                            });
+                        }
+                        if theme.button(ui, "Cancel", false, true).clicked() {
+                            state.dismiss_auth();
+                        }
                     });
+                }
+                AuthFlowStatus::Pending => {
+                    if let Some(device) = &flow.device {
+                        ui.label(
+                            RichText::new("Enter this code at the verification page:")
+                                .size(13.0)
+                                .color(theme.text_secondary),
+                        );
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(&device.user_code)
+                                    .size(30.0)
+                                    .strong()
+                                    .monospace()
+                                    .color(theme.accent_end),
+                            );
+                            if theme.button(ui, "Copy code", false, true).clicked() {
+                                ui.ctx().copy_text(device.user_code.clone());
+                            }
+                        });
+                        ui.add_space(6.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new("Verification URL").color(theme.text_secondary),
+                            );
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&device.verification_uri)
+                                        .strong()
+                                        .color(theme.text),
+                                )
+                                .wrap(),
+                            );
+                            if theme.button(ui, "Copy URL", false, true).clicked() {
+                                ui.ctx().copy_text(device.verification_uri.clone());
+                            }
+                        });
+                        if let Some(message) = &device.message
+                            && !message.trim().is_empty()
+                        {
+                            muted(ui, &theme, message);
+                        }
+                        if let Some(message) = &flow.message {
+                            muted(ui, &theme, message);
+                        }
+                        let remaining = device
+                            .expires_in
+                            .saturating_sub(flow.started.elapsed().as_secs());
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            muted(
+                                ui,
+                                &theme,
+                                &format!(
+                                    "Polling every {}s · code expires in {}s",
+                                    device.interval.max(1),
+                                    remaining
+                                ),
+                            );
+                        });
+                    }
                 }
                 AuthFlowStatus::Succeeded => {
                     ui.add(
@@ -134,7 +181,11 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                     ui.horizontal(|ui| {
                         if theme.button(ui, "Start again", true, true).clicked() {
                             state.dismiss_auth();
-                            state.send(AppCommand::BeginDeviceCode);
+                            state.send(if device_code_available {
+                                AppCommand::BeginDeviceCode
+                            } else {
+                                AppCommand::BeginAuthCode
+                            });
                         }
                         if theme.button(ui, "Dismiss", false, true).clicked() {
                             state.dismiss_auth();
@@ -153,7 +204,11 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                     ui.horizontal(|ui| {
                         if theme.button(ui, "Start again", true, true).clicked() {
                             state.dismiss_auth();
-                            state.send(AppCommand::BeginDeviceCode);
+                            state.send(if device_code_available {
+                                AppCommand::BeginDeviceCode
+                            } else {
+                                AppCommand::BeginAuthCode
+                            });
                         }
                         if theme.button(ui, "Dismiss", false, true).clicked() {
                             state.dismiss_auth();
@@ -170,7 +225,11 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                     ui.horizontal(|ui| {
                         if theme.button(ui, "Start again", true, true).clicked() {
                             state.dismiss_auth();
-                            state.send(AppCommand::BeginDeviceCode);
+                            state.send(if device_code_available {
+                                AppCommand::BeginDeviceCode
+                            } else {
+                                AppCommand::BeginAuthCode
+                            });
                         }
                         if theme.button(ui, "Dismiss", false, true).clicked() {
                             state.dismiss_auth();
@@ -183,7 +242,11 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                     ui.horizontal(|ui| {
                         if theme.button(ui, "Start again", true, true).clicked() {
                             state.dismiss_auth();
-                            state.send(AppCommand::BeginDeviceCode);
+                            state.send(if device_code_available {
+                                AppCommand::BeginDeviceCode
+                            } else {
+                                AppCommand::BeginAuthCode
+                            });
                         }
                         if theme.button(ui, "Dismiss", false, true).clicked() {
                             state.dismiss_auth();
@@ -191,7 +254,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                     });
                 }
             }
-        } else {
+        } else if device_code_available {
             muted(
                 ui,
                 &theme,
@@ -200,6 +263,17 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
             ui.add_space(6.0);
             if theme.button(ui, "Sign in with Microsoft", true, true).clicked() {
                 state.send(AppCommand::BeginDeviceCode);
+            }
+        } else {
+            muted(
+                ui,
+                &theme,
+                "Sign in with your Microsoft account in the browser, then paste the redirected URL back here.",
+            );
+            ui.add_space(6.0);
+            if theme.button(ui, "Sign in with Microsoft", true, true).clicked() {
+                state.auth_redirect_url.clear();
+                state.send(AppCommand::BeginAuthCode);
             }
         }
 

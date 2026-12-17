@@ -198,9 +198,11 @@ pub struct ModpackInfo {
     pub conflicts: Vec<ModConflict>,
 }
 
-/// Device-code sign-in progress.
+/// Microsoft sign-in progress.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuthFlowStatus {
+    /// Live.com auth-code flow: browser opened, waiting for pasted URL.
+    AwaitingCode,
     Pending,
     Succeeded,
     Expired,
@@ -218,10 +220,13 @@ pub struct SkinApplyOutcome {
     pub error: Option<String>,
 }
 
-/// In-flight device-code flow displayed on the accounts page.
+/// In-flight sign-in flow displayed on the accounts page.
 #[derive(Debug, Clone)]
 pub struct AuthFlowState {
-    pub device: DeviceCodeResponse,
+    /// Present for the Azure AD device-code flow.
+    pub device: Option<DeviceCodeResponse>,
+    /// Authorization URL opened in the browser for the live.com flow.
+    pub auth_url: Option<String>,
     pub status: AuthFlowStatus,
     pub started: Instant,
     pub message: Option<String>,
@@ -321,6 +326,10 @@ pub enum AppCommand {
     },
     RefreshAccounts,
     BeginDeviceCode,
+    BeginAuthCode,
+    CompleteAuthCode {
+        url: String,
+    },
     SetActiveAccount {
         uuid: String,
     },
@@ -345,6 +354,8 @@ enum CommandKind {
     InstallModpack,
     RefreshAccounts,
     BeginDeviceCode,
+    BeginAuthCode,
+    CompleteAuthCode,
     SetActiveAccount,
     RemoveAccount,
     ApplySkin,
@@ -361,6 +372,8 @@ impl AppCommand {
             AppCommand::InstallModpack { .. } => CommandKind::InstallModpack,
             AppCommand::RefreshAccounts => CommandKind::RefreshAccounts,
             AppCommand::BeginDeviceCode => CommandKind::BeginDeviceCode,
+            AppCommand::BeginAuthCode => CommandKind::BeginAuthCode,
+            AppCommand::CompleteAuthCode { .. } => CommandKind::CompleteAuthCode,
             AppCommand::SetActiveAccount { .. } => CommandKind::SetActiveAccount,
             AppCommand::RemoveAccount { .. } => CommandKind::RemoveAccount,
             AppCommand::ApplySkin { .. } => CommandKind::ApplySkin,
@@ -598,6 +611,8 @@ pub struct AppState {
     pub auth_starting: bool,
     pub auth_flow: Option<AuthFlowState>,
     pub auth_error: Option<String>,
+    /// Pasted redirected URL for the live.com auth-code flow (never persisted).
+    pub auth_redirect_url: String,
     pub accounts_loading: bool,
     pub accounts: Vec<Account>,
     pub active_uuid: Option<String>,
@@ -800,6 +815,7 @@ impl AppState {
             auth_starting: false,
             auth_flow: None,
             auth_error: None,
+            auth_redirect_url: String::new(),
             accounts_loading: true,
             accounts: Vec::new(),
             active_uuid: None,
@@ -1052,6 +1068,13 @@ impl AppState {
         shared.auth_flow = None;
         shared.auth_error = None;
         shared.auth_cancel = false;
+        self.auth_redirect_url.clear();
+    }
+
+    /// Whether the Azure AD device-code flow is available. When false, the
+    /// live.com auth-code flow is used.
+    pub fn device_code_available(&self) -> bool {
+        lock_backend(&self.backend).auth.device_code_available()
     }
 
     pub fn cancel_job(&mut self, id: u64) {
@@ -2338,7 +2361,8 @@ async fn run_command(
                     return Ok(());
                 }
                 state.auth_flow = Some(AuthFlowState {
-                    device: device.clone(),
+                    device: Some(device.clone()),
+                    auth_url: None,
                     status: AuthFlowStatus::Pending,
                     started: Instant::now(),
                     message: Some("Waiting for authorization".to_string()),
@@ -2442,6 +2466,74 @@ async fn run_command(
                     }
                 }
             }
+        }
+        AppCommand::BeginAuthCode => {
+            {
+                let mut state = lock_shared(&shared);
+                state.auth_starting = true;
+                state.auth_cancel = false;
+                state.auth_error = None;
+                state.auth_flow = None;
+            }
+            ctx.request_repaint();
+            let url = handle
+                .auth
+                .begin_auth_code()
+                .await
+                .map_err(|e| e.to_string())?;
+            let open_result = open_in_browser(&url);
+            {
+                let mut state = lock_shared(&shared);
+                state.auth_starting = false;
+                if let Err(err) = open_result {
+                    state.auth_error = Some(err);
+                }
+                state.auth_flow = Some(AuthFlowState {
+                    device: None,
+                    auth_url: Some(url),
+                    status: AuthFlowStatus::AwaitingCode,
+                    started: Instant::now(),
+                    message: Some(
+                        "Complete sign-in in the browser, then paste the redirected URL below."
+                            .to_string(),
+                    ),
+                    cancel_requested: false,
+                });
+            }
+            ctx.request_repaint();
+            Ok(())
+        }
+        AppCommand::CompleteAuthCode { url } => {
+            {
+                let mut state = lock_shared(&shared);
+                state.auth_error = None;
+                if let Some(flow) = state.auth_flow.as_mut() {
+                    flow.message = Some("Completing sign-in…".to_string());
+                }
+            }
+            ctx.request_repaint();
+            let code = parse_code_from_url(&url)
+                .ok_or_else(|| "No authorization code found in the pasted URL".to_string())?;
+            let account = handle
+                .auth
+                .complete_auth_code(&code)
+                .await
+                .map_err(|e| e.to_string())?;
+            let (accounts, active) = persist_account(&handle, account.clone())?;
+            let message = format!("Signed in as {}", account.username);
+            {
+                let mut state = lock_shared(&shared);
+                state.accounts = accounts;
+                state.active_uuid = active;
+                state.accounts_error = None;
+                if let Some(flow) = state.auth_flow.as_mut() {
+                    flow.status = AuthFlowStatus::Succeeded;
+                    flow.message = Some(message.clone());
+                }
+                state.push_status(BannerKind::Success, message);
+            }
+            ctx.request_repaint();
+            Ok(())
         }
         AppCommand::SetActiveAccount { uuid } => {
             handle.auth.set_active(&uuid).map_err(|e| e.to_string())?;
@@ -2644,6 +2736,100 @@ fn copy_file_atomic(src: &Path, dest: &Path) -> Result<(), String> {
     })
 }
 
+/// Extract the OAuth `code` parameter from a pasted redirect URL. Checks the
+/// query string and fragment, percent-decodes the value, and returns `None`
+/// when no code is present.
+pub fn parse_code_from_url(input: &str) -> Option<String> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let parsed = url::Url::parse(trimmed)
+        .or_else(|_| url::Url::parse(&format!("https://{trimmed}")))
+        .ok()?;
+    if let Some(code) = parsed.query().and_then(code_from_pairs) {
+        return Some(code);
+    }
+    parsed.fragment().and_then(code_from_pairs)
+}
+
+fn code_from_pairs(pairs: &str) -> Option<String> {
+    for pair in pairs.split('&') {
+        let Some((key, value)) = pair.split_once('=') else {
+            continue;
+        };
+        if key == "code" {
+            let decoded = percent_decode(value);
+            if !decoded.is_empty() {
+                return Some(decoded);
+            }
+        }
+    }
+    None
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_value(bytes[i + 1]), hex_value(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| input.to_string())
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn open_in_browser(url: &str) -> Result<(), String> {
+    let mut command = {
+        #[cfg(target_os = "windows")]
+        {
+            let mut command = std::process::Command::new("cmd");
+            command.args(["/C", "start", "", url]);
+            command
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let mut command = std::process::Command::new("open");
+            command.arg(url);
+            command
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let mut command = std::process::Command::new("xdg-open");
+            command.arg(url);
+            command
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "macos", unix)))]
+        {
+            return Err("opening a browser is not supported on this platform".to_string());
+        }
+    };
+    command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("failed to open browser: {e}"))
+}
+
 fn report_command_error(kind: CommandKind, err: &str, shared: &Arc<Mutex<SharedState>>) {
     let mut state = lock_shared(shared);
     match kind {
@@ -2689,6 +2875,27 @@ fn report_command_error(kind: CommandKind, err: &str, shared: &Arc<Mutex<SharedS
                 flow.message = Some(err.to_string());
             }
         }
+        CommandKind::BeginAuthCode => {
+            state.auth_starting = false;
+            state.auth_error = Some(err.to_string());
+            state.auth_flow = Some(AuthFlowState {
+                device: None,
+                auth_url: None,
+                status: AuthFlowStatus::Failed(err.to_string()),
+                started: Instant::now(),
+                message: Some(err.to_string()),
+                cancel_requested: false,
+            });
+        }
+        CommandKind::CompleteAuthCode => {
+            state.auth_error = Some(err.to_string());
+            if let Some(flow) = state.auth_flow.as_mut()
+                && flow.status == AuthFlowStatus::AwaitingCode
+            {
+                flow.status = AuthFlowStatus::Failed(err.to_string());
+                flow.message = Some(err.to_string());
+            }
+        }
         CommandKind::SetActiveAccount | CommandKind::RemoveAccount => {
             state.accounts_error = Some(err.to_string());
         }
@@ -2712,4 +2919,43 @@ pub fn job_abortable(job: &DownloadJob) -> bool {
 /// Fraction completed for a download job, if the total size is known.
 pub fn job_fraction(job: &DownloadJob) -> Option<f32> {
     job.progress.fraction()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_code_from_url;
+
+    #[test]
+    fn parse_code_from_url_handles_query_fragment_and_percent_encoding() {
+        let query =
+            "https://login.live.com/oauth20_desktop.srf?code=M.C107_BAY.2%2Babc%2Fdef&lc=1033";
+        assert_eq!(
+            parse_code_from_url(query).as_deref(),
+            Some("M.C107_BAY.2+abc/def")
+        );
+        let fragment =
+            "https://login.live.com/oauth20_desktop.srf#code=M.C107_BAY.xyz%3D&state=1";
+        assert_eq!(
+            parse_code_from_url(fragment).as_deref(),
+            Some("M.C107_BAY.xyz=")
+        );
+        assert_eq!(parse_code_from_url("  "), None);
+        assert_eq!(
+            parse_code_from_url("https://login.live.com/oauth20_desktop.srf"),
+            None
+        );
+        assert_eq!(
+            parse_code_from_url(
+                "https://login.live.com/oauth20_desktop.srf?error=access_denied"
+            ),
+            None
+        );
+        assert_eq!(
+            parse_code_from_url(
+                "login.live.com/oauth20_desktop.srf?code=M.C107_BAY.raw"
+            )
+            .as_deref(),
+            Some("M.C107_BAY.raw")
+        );
+    }
 }
