@@ -1387,10 +1387,9 @@ mod tests {
         }"#;
         let account: Account = serde_json::from_str(raw).unwrap();
         assert_eq!(account.token_source, TokenSource::Azure);
-        let live: Account = serde_json::from_str(
-            &raw.replace("\"xuid\"", "\"token_source\":\"live\",\"xuid\""),
-        )
-        .unwrap();
+        let live: Account =
+            serde_json::from_str(&raw.replace("\"xuid\"", "\"token_source\":\"live\",\"xuid\""))
+                .unwrap();
         assert_eq!(live.token_source, TokenSource::Live);
         let roundtrip: Account =
             serde_json::from_str(&serde_json::to_string(&live).unwrap()).unwrap();

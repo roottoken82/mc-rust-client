@@ -2933,8 +2933,7 @@ mod tests {
             parse_code_from_url(query).as_deref(),
             Some("M.C107_BAY.2+abc/def")
         );
-        let fragment =
-            "https://login.live.com/oauth20_desktop.srf#code=M.C107_BAY.xyz%3D&state=1";
+        let fragment = "https://login.live.com/oauth20_desktop.srf#code=M.C107_BAY.xyz%3D&state=1";
         assert_eq!(
             parse_code_from_url(fragment).as_deref(),
             Some("M.C107_BAY.xyz=")
@@ -2945,16 +2944,12 @@ mod tests {
             None
         );
         assert_eq!(
-            parse_code_from_url(
-                "https://login.live.com/oauth20_desktop.srf?error=access_denied"
-            ),
+            parse_code_from_url("https://login.live.com/oauth20_desktop.srf?error=access_denied"),
             None
         );
         assert_eq!(
-            parse_code_from_url(
-                "login.live.com/oauth20_desktop.srf?code=M.C107_BAY.raw"
-            )
-            .as_deref(),
+            parse_code_from_url("login.live.com/oauth20_desktop.srf?code=M.C107_BAY.raw")
+                .as_deref(),
             Some("M.C107_BAY.raw")
         );
     }
