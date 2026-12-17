@@ -413,12 +413,7 @@ impl TokenStore for FileTokenStore {
                     "token store file is truncated".to_string(),
                 ));
             }
-            let raw = u32::from_be_bytes([
-                data[pos],
-                data[pos + 1],
-                data[pos + 2],
-                data[pos + 3],
-            ]);
+            let raw = u32::from_be_bytes([data[pos], data[pos + 1], data[pos + 2], data[pos + 3]]);
             pos += KDF_PARAMS_LEN;
             raw
         } else {
@@ -482,8 +477,7 @@ impl TokenStore for FileTokenStore {
 
     fn save(&self, store: &AccountStore) -> Result<()> {
         let plaintext = serde_json::to_vec(store)?;
-        let mut header =
-            Vec::with_capacity(STORE_MAGIC.len() + 2 + KDF_PARAMS_LEN + SALT_LEN);
+        let mut header = Vec::with_capacity(STORE_MAGIC.len() + 2 + KDF_PARAMS_LEN + SALT_LEN);
         header.extend_from_slice(STORE_MAGIC);
         header.push(STORE_VERSION);
 
@@ -1214,8 +1208,7 @@ mod tests {
         header.push(STORE_VERSION_LEGACY);
         header.push(MODE_PASSPHRASE);
         header.extend_from_slice(&salt);
-        let key =
-            derive_passphrase_key(passphrase, &salt, LEGACY_PBKDF2_ITERATIONS).unwrap();
+        let key = derive_passphrase_key(passphrase, &salt, LEGACY_PBKDF2_ITERATIONS).unwrap();
         let nonce_bytes = [9u8; aead::NONCE_LEN];
         let nonce = Nonce::assume_unique_for_key(nonce_bytes);
         let mut in_out = plaintext;

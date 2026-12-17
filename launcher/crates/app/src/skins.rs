@@ -141,8 +141,8 @@ impl SkinStore {
         let path = root.join(LIBRARY_FILE);
         let mut entries = Vec::new();
         if path.exists() {
-            let text = fs::read_to_string(&path)
-                .map_err(|e| format!("read {}: {e}", path.display()))?;
+            let text =
+                fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
             let parsed: LibraryFile = serde_json::from_str(&text)
                 .map_err(|e| format!("parse {}: {e}", path.display()))?;
             if parsed.version > LIBRARY_VERSION {
@@ -389,7 +389,8 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
 /// Decode a skin PNG into a 64x64 texture. Accepts 64x64 and legacy 64x32
 /// (upscaled to 64x64).
 pub fn decode_png(bytes: &[u8]) -> Result<SkinTexture, String> {
-    let format = image::guess_format(bytes).map_err(|e| format!("unrecognized image format: {e}"))?;
+    let format =
+        image::guess_format(bytes).map_err(|e| format!("unrecognized image format: {e}"))?;
     if format != ImageFormat::Png {
         return Err("skin must be a PNG image".to_string());
     }
@@ -419,11 +420,8 @@ pub fn normalize_png(bytes: &[u8]) -> Result<(SkinTexture, Vec<u8>), String> {
 
 fn encode_png(rgba: &[u8]) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
-    let encoder = PngEncoder::new_with_quality(
-        &mut out,
-        CompressionType::Fast,
-        PngFilterType::Adaptive,
-    );
+    let encoder =
+        PngEncoder::new_with_quality(&mut out, CompressionType::Fast, PngFilterType::Adaptive);
     encoder
         .write_image(rgba, 64, 64, ExtendedColorType::Rgba8)
         .map_err(|e| format!("encode PNG: {e}"))?;
@@ -480,16 +478,52 @@ pub fn front_thumbnail(texture: &SkinTexture, variant: SkinVariant) -> egui::Col
     blit(&mut canvas, CW, CH, texture, 4, 52, 4, 12, 8, 20);
     // Arms.
     blit(
-        &mut canvas, CW, CH, texture, 44, 20, arm_w, 12, right_arm_x, 8,
+        &mut canvas,
+        CW,
+        CH,
+        texture,
+        44,
+        20,
+        arm_w,
+        12,
+        right_arm_x,
+        8,
     );
     blit(
-        &mut canvas, CW, CH, texture, 44, 36, arm_w, 12, right_arm_x, 8,
+        &mut canvas,
+        CW,
+        CH,
+        texture,
+        44,
+        36,
+        arm_w,
+        12,
+        right_arm_x,
+        8,
     );
     blit(
-        &mut canvas, CW, CH, texture, 36, 52, arm_w, 12, left_arm_x, 8,
+        &mut canvas,
+        CW,
+        CH,
+        texture,
+        36,
+        52,
+        arm_w,
+        12,
+        left_arm_x,
+        8,
     );
     blit(
-        &mut canvas, CW, CH, texture, 52, 52, arm_w, 12, left_arm_x, 8,
+        &mut canvas,
+        CW,
+        CH,
+        texture,
+        52,
+        52,
+        arm_w,
+        12,
+        left_arm_x,
+        8,
     );
     // Body.
     blit(&mut canvas, CW, CH, texture, 20, 20, 8, 12, 4, 8);
@@ -598,7 +632,9 @@ pub fn multipart_body(boundary: &str, variant: SkinVariant, png: &[u8]) -> Vec<u
 /// Extract a concise, token-free error message from a Mojang API response.
 pub fn skin_error_message(status: u16, body: &str) -> String {
     if status == 401 || status == 403 {
-        return format!("Minecraft session rejected the skin upload (HTTP {status}); sign in again and retry");
+        return format!(
+            "Minecraft session rejected the skin upload (HTTP {status}); sign in again and retry"
+        );
     }
     let parsed = serde_json::from_str::<serde_json::Value>(body).ok();
     let detail = parsed
@@ -661,18 +697,10 @@ mod tests {
             pixel.copy_from_slice(&[120, 80, 200, 255]);
         }
         let mut out = Vec::new();
-        let encoder = PngEncoder::new_with_quality(
-            &mut out,
-            CompressionType::Fast,
-            PngFilterType::NoFilter,
-        );
+        let encoder =
+            PngEncoder::new_with_quality(&mut out, CompressionType::Fast, PngFilterType::NoFilter);
         encoder
-            .write_image(
-                &rgba,
-                width,
-                height,
-                ExtendedColorType::Rgba8,
-            )
+            .write_image(&rgba, width, height, ExtendedColorType::Rgba8)
             .unwrap();
         out
     }
@@ -736,7 +764,12 @@ mod tests {
         store
             .restore_applied("account-1", Some("other-skin"))
             .unwrap();
-        assert!(!store.entry(&entry.id).unwrap().is_applied_to(Some("account-1")));
+        assert!(
+            !store
+                .entry(&entry.id)
+                .unwrap()
+                .is_applied_to(Some("account-1"))
+        );
         store.remove(&entry.id).unwrap();
         assert!(store.entry(&entry.id).is_none());
         assert!(!dir.join("skins").join(format!("{}.png", entry.id)).exists());

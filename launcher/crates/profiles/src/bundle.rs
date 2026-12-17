@@ -3,9 +3,9 @@
 use std::path::Path;
 
 use chrono::Utc;
+use rosty_core::model::Profile;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
-use rosty_core::model::Profile;
 
 use crate::error::{ProfilesError, Result};
 

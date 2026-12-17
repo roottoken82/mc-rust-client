@@ -305,9 +305,7 @@ fn home_skin_preview(ui: &mut Ui, state: &mut AppState, size: egui::Vec2) {
         .and_then(|id| state.skin_store.entry(id))
         .map(|entry| entry.variant)
         .unwrap_or_default();
-    let texture = preview_id
-        .as_deref()
-        .and_then(|id| state.skin_texture(id));
+    let texture = preview_id.as_deref().and_then(|id| state.skin_texture(id));
     let skin_ref = preview_id.as_deref().zip(texture.as_ref());
     let show_layers = state.skin_show_layers;
     skin_render::show(
@@ -337,7 +335,11 @@ fn home_skin_preview(ui: &mut Ui, state: &mut AppState, size: egui::Vec2) {
             }
         });
     }
-    muted(ui, &theme, "Drag to rotate · scroll to zoom · rotates automatically");
+    muted(
+        ui,
+        &theme,
+        "Drag to rotate · scroll to zoom · rotates automatically",
+    );
 }
 
 fn home_form_changed(form: &crate::state::HomeForm, profile: &Profile) -> bool {

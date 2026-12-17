@@ -375,9 +375,7 @@ impl<'de> Deserialize<'de> for GraphicsSettings {
         let repr = Repr::deserialize(deserializer)?;
         let default = GraphicsSettings::default();
         let fps_limit = match repr.fps_limit {
-            Some(value) if value.is_finite() && value > 0.0 => {
-                value.min(u32::MAX as f64) as u32
-            }
+            Some(value) if value.is_finite() && value > 0.0 => value.min(u32::MAX as f64) as u32,
             Some(_) => 0,
             None => default.fps_limit,
         };

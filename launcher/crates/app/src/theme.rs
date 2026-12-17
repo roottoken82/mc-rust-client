@@ -13,8 +13,8 @@ use egui::{
     Painter, Rect, Response, RichText, Sense, Shadow, Stroke, StrokeKind, TextStyle, Ui, Visuals,
     vec2,
 };
-use serde::{Deserialize, Serialize};
 use rosty_core::theme::{self as core_theme, THEME_FORMAT, THEME_VERSION, Theme as CoreTheme};
+use serde::{Deserialize, Serialize};
 
 use crate::ui::anim;
 

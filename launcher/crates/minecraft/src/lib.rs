@@ -12,10 +12,10 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use reqwest::Client;
+use rosty_core::model::Channel;
 use serde::Deserialize;
 use thiserror::Error;
 use url::Url;
-use rosty_core::model::Channel;
 
 pub type Result<T, E = MinecraftError> = std::result::Result<T, E>;
 
@@ -607,7 +607,8 @@ fn resolve_libraries(libraries: &[Library]) -> Result<Vec<ResolvedLibrary>> {
                     Some(&classifier),
                 )?);
             } else {
-                let path = validate_library_path(&maven_classifier_path(&library.name, &classifier)?)?;
+                let path =
+                    validate_library_path(&maven_classifier_path(&library.name, &classifier)?)?;
                 let url = library_base_url(library, &path);
                 resolved.push(ResolvedLibrary {
                     name: library.name.clone(),

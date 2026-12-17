@@ -2,9 +2,9 @@
 //! this module owns the SQL and the column↔`Profile` mapping.
 
 use chrono::{DateTime, Utc};
-use uuid::Uuid;
 use rosty_core::model::{Channel, LoaderConfig, LoaderKind, Profile};
 use rosty_core::sync::SyncPayload;
+use uuid::Uuid;
 
 use crate::db::Database;
 use crate::error::{Result, StorageError};

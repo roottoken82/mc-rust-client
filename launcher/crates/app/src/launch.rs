@@ -11,10 +11,10 @@ use downloads::{Checksum, DownloadManager, DownloadProgress, DownloadRequest};
 use minecraft::{AssetIndexFile, LaunchContext, VersionDetails, VersionManifest};
 use platform::{Paths, PlatformError};
 use profiles::{ProfileManager, ProfilesError};
+use rosty_core::model::{JavaSource, Profile};
 use thiserror::Error;
 use url::Url;
 use uuid::Uuid;
-use rosty_core::model::{JavaSource, Profile};
 
 use crate::state::{BannerKind, DownloadJob, JobState, SharedState, lock_shared};
 

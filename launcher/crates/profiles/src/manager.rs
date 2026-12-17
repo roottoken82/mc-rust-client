@@ -4,9 +4,9 @@
 use std::path::Path;
 
 use chrono::Utc;
-use uuid::Uuid;
 use rosty_core::model::{LoaderConfig, Profile};
 use rosty_core::sync::{SyncPayload, Writer};
+use uuid::Uuid;
 
 use crate::defaults::{default_payload, with_defaults};
 use crate::error::{ProfilesError, Result};

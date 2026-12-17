@@ -11,10 +11,10 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use downloads::{Checksum, DownloadManager, DownloadRequest};
+use rosty_core::model::{ModEntry, ModSource};
 use serde::Deserialize;
 use thiserror::Error;
 use url::Url;
-use rosty_core::model::{ModEntry, ModSource};
 
 pub type Result<T, E = ModpacksError> = std::result::Result<T, E>;
 

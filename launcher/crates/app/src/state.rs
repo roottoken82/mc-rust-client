@@ -14,6 +14,11 @@ use minecraft::VersionManifest;
 use modpacks::{ModConflict, ModrinthClient, ModrinthSearchResult, MrpackIndex};
 use platform::{DataDirMode, Paths};
 use profiles::{ProfileManager, bundle};
+use rosty_core::model::{
+    Channel, JavaSource, LoaderConfig, LoaderKind, ModEntry, ModSource, Profile,
+};
+use rosty_core::sync::Writer;
+use rosty_core::theme as core_theme;
 use serde::{Deserialize, Serialize};
 use storage::settings::KEY_LAUNCHER;
 use storage::{Database, ProfileStore, SettingsStore};
@@ -21,17 +26,10 @@ use thiserror::Error;
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 use uuid::Uuid;
-use rosty_core::model::{
-    Channel, JavaSource, LoaderConfig, LoaderKind, ModEntry, ModSource, Profile,
-};
-use rosty_core::sync::Writer;
-use rosty_core::theme as core_theme;
 
 use crate::launch;
 use crate::skin_render::SkinViewerState;
-use crate::skins::{
-    SkinStore, SkinTexture, SkinVariant, decode_png, front_thumbnail, upload_skin,
-};
+use crate::skins::{SkinStore, SkinTexture, SkinVariant, decode_png, front_thumbnail, upload_skin};
 use crate::theme::{Theme, import_theme_json, validate_core_theme};
 use crate::ui::anim::Animations;
 
@@ -1240,7 +1238,11 @@ impl AppState {
         self.skin_textures.clear();
         self.skin_thumbnails.clear();
         self.skin_viewer.reset();
-        self.selected_skin = self.skin_store.entries().first().map(|entry| entry.id.clone());
+        self.selected_skin = self
+            .skin_store
+            .entries()
+            .first()
+            .map(|entry| entry.id.clone());
         self.skin_name_edit = self
             .selected_skin
             .as_deref()
@@ -1283,7 +1285,10 @@ impl AppState {
                 self.skin_import_path.clear();
                 self.skin_import_error = None;
                 self.select_skin(Some(&id));
-                self.notify_success("Skin imported", Some(format!("`{name}` added to the local library")));
+                self.notify_success(
+                    "Skin imported",
+                    Some(format!("`{name}` added to the local library")),
+                );
                 Ok(())
             }
             Err(err) => {
@@ -1321,7 +1326,11 @@ impl AppState {
         self.skin_thumbnails
             .retain(|key, _| !key.starts_with(&prefix));
         if self.selected_skin.as_deref() == Some(id) {
-            self.selected_skin = self.skin_store.entries().first().map(|entry| entry.id.clone());
+            self.selected_skin = self
+                .skin_store
+                .entries()
+                .first()
+                .map(|entry| entry.id.clone());
             self.skin_name_edit = self
                 .selected_skin
                 .as_deref()
@@ -1339,7 +1348,8 @@ impl AppState {
         }
         let bytes = self.skin_store.png_bytes(id)?;
         let texture = Arc::new(decode_png(&bytes)?);
-        self.skin_textures.insert(id.to_string(), Arc::clone(&texture));
+        self.skin_textures
+            .insert(id.to_string(), Arc::clone(&texture));
         Ok(texture)
     }
 
@@ -1355,11 +1365,7 @@ impl AppState {
     }
 
     /// Cached 2D front thumbnail texture for a library entry.
-    pub fn skin_thumbnail(
-        &mut self,
-        ctx: &egui::Context,
-        id: &str,
-    ) -> Option<egui::TextureHandle> {
+    pub fn skin_thumbnail(&mut self, ctx: &egui::Context, id: &str) -> Option<egui::TextureHandle> {
         let entry = self.skin_store.entry(id)?.clone();
         let key = format!("{}:{}", entry.id, entry.variant.api_value());
         if let Some(handle) = self.skin_thumbnails.get(&key) {
@@ -1389,10 +1395,18 @@ impl AppState {
         {
             return Some(entry.id.clone());
         }
-        if let Some(entry) = self.skin_store.entries().iter().find(|entry| entry.favorite) {
+        if let Some(entry) = self
+            .skin_store
+            .entries()
+            .iter()
+            .find(|entry| entry.favorite)
+        {
             return Some(entry.id.clone());
         }
-        self.skin_store.entries().first().map(|entry| entry.id.clone())
+        self.skin_store
+            .entries()
+            .first()
+            .map(|entry| entry.id.clone())
     }
 
     /// Validate local prerequisites and queue an upload of the selected skin.
@@ -1416,11 +1430,12 @@ impl AppState {
             .accounts
             .iter()
             .find(|account| account.uuid == account_uuid)
-            .ok_or_else(|| "Active account details are not loaded; refresh Accounts.".to_string())?;
+            .ok_or_else(|| {
+                "Active account details are not loaded; refresh Accounts.".to_string()
+            })?;
         if account.access_token.trim().is_empty() {
             return Err(
-                "The signed-in account has no Minecraft access token; sign in again."
-                    .to_string(),
+                "The signed-in account has no Minecraft access token; sign in again.".to_string(),
             );
         }
         let png = self.skin_store.png_bytes(&skin_id)?;
@@ -2509,9 +2524,11 @@ async fn apply_skin_upload(
         return Err("active account changed while applying the skin; retry".to_string());
     }
     let account = if account.is_expired() {
-        handle.auth.refresh(&account).await.map_err(|e| {
-            format!("Minecraft session expired and could not be refreshed: {e}")
-        })?
+        handle
+            .auth
+            .refresh(&account)
+            .await
+            .map_err(|e| format!("Minecraft session expired and could not be refreshed: {e}"))?
     } else {
         account
     };
@@ -2677,7 +2694,11 @@ fn report_command_error(kind: CommandKind, err: &str, shared: &Arc<Mutex<SharedS
         }
         CommandKind::ApplySkin => {
             state.skin_applying = false;
-            state.set_banner(BannerKind::Failed, "Skin apply failed", Some(err.to_string()));
+            state.set_banner(
+                BannerKind::Failed,
+                "Skin apply failed",
+                Some(err.to_string()),
+            );
             state.push_status(BannerKind::Failed, format!("Skin apply failed: {err}"));
         }
     }

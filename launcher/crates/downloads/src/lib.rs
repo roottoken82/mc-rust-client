@@ -659,7 +659,11 @@ mod tests {
         };
         manager.download(&request, |_| {}).await.expect("download");
         let requests = server.join().expect("server");
-        assert!(requests[0].to_ascii_lowercase().contains("range: bytes=10-"));
+        assert!(
+            requests[0]
+                .to_ascii_lowercase()
+                .contains("range: bytes=10-")
+        );
         assert!(!requests[1].to_ascii_lowercase().contains("range:"));
         assert_eq!(std::fs::read(&dest).expect("dest"), body);
     }

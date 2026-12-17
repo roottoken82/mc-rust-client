@@ -144,8 +144,8 @@ pub fn show(
     };
 
     let transition_t = if viewer.previous_texture.is_some() {
-        let raw = ((viewer.anim_time - viewer.transition_start) / TRANSITION_SECONDS)
-            .clamp(0.0, 1.0);
+        let raw =
+            ((viewer.anim_time - viewer.transition_start) / TRANSITION_SECONDS).clamp(0.0, 1.0);
         if raw >= 1.0 {
             viewer.previous_texture = None;
         }
@@ -182,8 +182,7 @@ pub fn show(
         &mut viewer.scratch_depth,
     );
 
-    let image =
-        ColorImage::from_rgba_unmultiplied([render_w, render_h], &viewer.scratch_rgba);
+    let image = ColorImage::from_rgba_unmultiplied([render_w, render_h], &viewer.scratch_rgba);
     match &mut viewer.texture {
         Some(handle) if handle.resolution() == [render_w, render_h] => {
             handle.set(image, TextureOptions::LINEAR);
@@ -684,9 +683,7 @@ fn rasterize_triangle(
             if w0 < -1e-4 || w1 < -1e-4 || w2 < -1e-4 {
                 continue;
             }
-            let inv_depth = w0 * tri[0].inv_depth
-                + w1 * tri[1].inv_depth
-                + w2 * tri[2].inv_depth;
+            let inv_depth = w0 * tri[0].inv_depth + w1 * tri[1].inv_depth + w2 * tri[2].inv_depth;
             if inv_depth <= 1e-6 {
                 continue;
             }
@@ -768,18 +765,12 @@ fn blend_straight_alpha(dst: &mut [u8], src: [u8; 4]) {
     dst[3] = (out_a * 255.0).round() as u8;
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn solid_skin(color: [u8; 4]) -> SkinTexture {
-        let pixels = color
-            .iter()
-            .copied()
-            .cycle()
-            .take(64 * 64 * 4)
-            .collect();
+        let pixels = color.iter().copied().cycle().take(64 * 64 * 4).collect();
         SkinTexture::from_rgba(pixels).unwrap()
     }
 

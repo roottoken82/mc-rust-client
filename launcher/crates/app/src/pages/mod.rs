@@ -93,12 +93,7 @@ pub fn sidebar(ui: &mut Ui, state: &mut AppState, width: f32, auto_collapsed: bo
                     }
                     if !compact {
                         ui.add_space(8.0);
-                        ui.label(
-                            RichText::new("ROSTY")
-                                .size(24.0)
-                                .strong()
-                                .color(theme.text),
-                        );
+                        ui.label(RichText::new("ROSTY").size(24.0).strong().color(theme.text));
                         theme.logo_accent(ui, 56.0);
                         ui.label(
                             RichText::new("Minecraft Launcher")
