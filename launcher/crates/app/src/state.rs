@@ -28,6 +28,7 @@ use vesper_core::theme as core_theme;
 
 use crate::launch;
 use crate::theme::{Theme, import_theme_json, validate_core_theme};
+use crate::ui::anim::Animations;
 
 /// SettingsStore key holding the id of the active theme.
 const KEY_THEME_ACTIVE: &str = "theme_active";
@@ -78,6 +79,8 @@ pub struct LauncherPrefs {
     pub default_memory_mb: u32,
     pub default_java: JavaSource,
     pub default_jvm_args: Vec<String>,
+    /// Disable UI animations, transitions, smooth scrolling and shimmer.
+    pub reduce_motion: bool,
 }
 
 impl Default for LauncherPrefs {
@@ -87,6 +90,7 @@ impl Default for LauncherPrefs {
             default_memory_mb: 4096,
             default_java: JavaSource::Auto,
             default_jvm_args: Vec::new(),
+            reduce_motion: false,
         }
     }
 }
@@ -133,6 +137,19 @@ pub struct Banner {
     pub kind: BannerKind,
     pub title: String,
     pub detail: Option<String>,
+}
+
+/// A transient toast notification rendered in the foreground and dismissed
+/// automatically after a short delay.
+#[derive(Debug, Clone)]
+pub struct Toast {
+    pub id: u64,
+    pub kind: BannerKind,
+    pub title: String,
+    pub detail: Option<String>,
+    pub created: Instant,
+    pub expires: Instant,
+    pub closing: Option<Instant>,
 }
 
 /// One entry in the recent status log.
@@ -201,6 +218,8 @@ pub struct AuthFlowState {
 #[derive(Clone, Default)]
 pub struct SharedState {
     pub banner: Option<Banner>,
+    /// Notifications queued for the UI thread to turn into toasts.
+    pub pending_toasts: Vec<Banner>,
     pub status_log: Vec<StatusEntry>,
     pub download_jobs: Vec<DownloadJob>,
     pub manifest: Option<VersionManifest>,
@@ -236,11 +255,17 @@ impl SharedState {
         title: impl Into<String>,
         detail: Option<String>,
     ) {
-        self.banner = Some(Banner {
+        let banner = Banner {
             kind,
             title: title.into(),
             detail,
-        });
+        };
+        self.pending_toasts.push(banner.clone());
+        if self.pending_toasts.len() > 16 {
+            let drain = self.pending_toasts.len() - 16;
+            self.pending_toasts.drain(0..drain);
+        }
+        self.banner = Some(banner);
     }
 
     pub fn push_status(&mut self, kind: BannerKind, message: impl Into<String>) {
@@ -516,8 +541,14 @@ pub struct AppState {
     pub profiles: Vec<Profile>,
     pub selected_profile: Option<Uuid>,
     pub active_page: Page,
+    pub sidebar_collapsed: bool,
+    pub rendered_page: Option<Page>,
+    pub page_anim_generation: u64,
+    pub page_anim_primed: bool,
 
     pub banner: Option<Banner>,
+    pub toasts: Vec<Toast>,
+    next_toast_id: u64,
     pub status_log: Vec<StatusEntry>,
     pub download_jobs: Vec<DownloadJob>,
     pub manifest: Option<VersionManifest>,
@@ -688,9 +719,15 @@ impl AppState {
             theme_io: String::new(),
             prefs,
             active_page: Page::Home,
+            sidebar_collapsed: false,
+            rendered_page: None,
+            page_anim_generation: 0,
+            page_anim_primed: false,
             profiles,
             selected_profile,
             banner: None,
+            toasts: Vec::new(),
+            next_toast_id: 1,
             status_log: Vec::new(),
             download_jobs: Vec::new(),
             manifest: None,
@@ -733,11 +770,12 @@ impl AppState {
 
     /// Pull async results into the egui-side state once per frame.
     pub fn poll_shared(&mut self) {
-        let (snapshot, dirty) = {
+        let (snapshot, dirty, pending_toasts) = {
             let mut guard = lock_shared(&self.shared);
             let snapshot = guard.clone();
             let dirty = std::mem::take(&mut guard.profiles_dirty);
-            (snapshot, dirty)
+            let pending_toasts = std::mem::take(&mut guard.pending_toasts);
+            (snapshot, dirty, pending_toasts)
         };
         self.banner = snapshot.banner;
         self.status_log = snapshot.status_log;
@@ -764,6 +802,10 @@ impl AppState {
         self.active_uuid = snapshot.active_uuid;
         self.accounts_error = snapshot.accounts_error;
         self.launch_running = snapshot.launch_running;
+
+        for notice in pending_toasts {
+            self.push_toast(notice.kind, notice.title, notice.detail);
+        }
 
         if dirty && let Err(err) = self.reload_profiles() {
             self.notify_error("Failed to reload profiles", err);
@@ -849,7 +891,8 @@ impl AppState {
         Ok(())
     }
 
-    /// Register a banner and append the same message to the recent log.
+    /// Register a banner, queue a toast and append the same message to the
+    /// recent status log.
     pub fn report(&mut self, kind: BannerKind, title: impl Into<String>, detail: Option<String>) {
         let title = title.into();
         let banner = Banner {
@@ -857,14 +900,54 @@ impl AppState {
             title: title.clone(),
             detail: detail.clone(),
         };
-        self.banner = Some(banner.clone());
+        self.banner = Some(banner);
         let message = match &detail {
             Some(detail) if !detail.is_empty() => format!("{title}: {detail}"),
-            _ => title,
+            _ => title.clone(),
         };
         let mut shared = lock_shared(&self.shared);
-        shared.banner = Some(banner);
+        shared.set_banner(kind, title, detail);
         shared.push_status(kind, message);
+    }
+
+    fn push_toast(&mut self, kind: BannerKind, title: String, detail: Option<String>) {
+        let now = Instant::now();
+        let lifetime = match kind {
+            BannerKind::Failed => Duration::from_secs(5),
+            _ => Duration::from_secs(4),
+        };
+        let id = self.next_toast_id;
+        self.next_toast_id = self.next_toast_id.wrapping_add(1);
+        self.toasts.push(Toast {
+            id,
+            kind,
+            title,
+            detail,
+            created: now,
+            expires: now + lifetime,
+            closing: None,
+        });
+        if self.toasts.len() > 5 {
+            let drain = self.toasts.len() - 5;
+            self.toasts.drain(0..drain);
+        }
+    }
+
+    /// Whether motion is currently enabled.
+    pub fn animations(&self) -> Animations {
+        Animations::new(self.prefs.reduce_motion)
+    }
+
+    /// Persist and apply the reduced-motion toggle immediately.
+    pub fn set_reduce_motion(&mut self, reduced: bool) -> Result<(), String> {
+        if self.prefs.reduce_motion == reduced {
+            return Ok(());
+        }
+        let mut prefs = self.prefs.clone();
+        prefs.reduce_motion = reduced;
+        self.persist_prefs(&prefs)?;
+        self.prefs = prefs;
+        Ok(())
     }
 
     pub fn notify_error(&mut self, title: impl Into<String>, detail: impl Into<String>) {
@@ -878,6 +961,11 @@ impl AppState {
     pub fn dismiss_banner(&mut self) {
         self.banner = None;
         lock_shared(&self.shared).banner = None;
+    }
+
+    /// Remove a toast (for example after the user clicks it).
+    pub fn dismiss_toast(&mut self, id: u64) {
+        self.toasts.retain(|toast| toast.id != id);
     }
 
     pub fn cancel_auth(&mut self) {

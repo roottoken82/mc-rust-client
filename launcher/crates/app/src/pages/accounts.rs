@@ -7,6 +7,7 @@ use egui::{Align, Layout, RichText, Ui};
 use crate::pages::{error_line, muted, page_header};
 use crate::state::{AppCommand, AppState, AuthFlowStatus};
 use crate::theme::Theme;
+use crate::ui::{anim, is_narrow};
 
 pub fn show(ui: &mut Ui, state: &mut AppState) {
     let theme = state.theme;
@@ -19,18 +20,16 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
 
     // ----- device-code sign in ----------------------------------------------
     theme.card().show(ui, |ui| {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             theme.section_heading(ui, "Microsoft sign-in");
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let can_cancel = state.auth_starting
-                    || state
-                        .auth_flow
-                        .as_ref()
-                        .is_some_and(|flow| flow.status == AuthFlowStatus::Pending);
-                if can_cancel && theme.button(ui, "Cancel", false, true).clicked() {
-                    state.cancel_auth();
-                }
-            });
+            let can_cancel = state.auth_starting
+                || state
+                    .auth_flow
+                    .as_ref()
+                    .is_some_and(|flow| flow.status == AuthFlowStatus::Pending);
+            if can_cancel && theme.button(ui, "Cancel", false, true).clicked() {
+                state.cancel_auth();
+            }
         });
         ui.add_space(6.0);
 
@@ -65,12 +64,15 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                         }
                     });
                     ui.add_space(6.0);
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new("Verification URL").color(theme.text_secondary));
-                        ui.label(
-                            RichText::new(&flow.device.verification_uri)
-                                .strong()
-                                .color(theme.text),
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&flow.device.verification_uri)
+                                    .strong()
+                                    .color(theme.text),
+                            )
+                            .wrap(),
                         );
                         if theme.button(ui, "Copy URL", false, true).clicked() {
                             ui.ctx().copy_text(flow.device.verification_uri.clone());
@@ -102,15 +104,18 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                     });
                 }
                 AuthFlowStatus::Succeeded => {
-                    ui.label(
-                        RichText::new(
-                            flow.message
-                                .clone()
-                                .unwrap_or_else(|| "Signed in.".to_string()),
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(
+                                flow.message
+                                    .clone()
+                                    .unwrap_or_else(|| "Signed in.".to_string()),
+                            )
+                            .size(15.0)
+                            .strong()
+                            .color(theme.accent_end),
                         )
-                        .size(15.0)
-                        .strong()
-                        .color(theme.accent_end),
+                        .wrap(),
                     );
                     ui.add_space(6.0);
                     if theme.button(ui, "Done", true, true).clicked() {
@@ -208,16 +213,14 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
 
     // ----- account list ------------------------------------------------------
     theme.card().show(ui, |ui| {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             theme.section_heading(ui, "Saved accounts");
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if state.accounts_loading {
-                    ui.spinner();
-                }
-                if theme.button(ui, "Refresh", false, true).clicked() {
-                    state.request_accounts_refresh();
-                }
-            });
+            if state.accounts_loading {
+                ui.spinner();
+            }
+            if theme.button(ui, "Refresh", false, true).clicked() {
+                state.request_accounts_refresh();
+            }
         });
         if let Some(error) = &state.accounts_error {
             ui.add_space(4.0);
@@ -245,35 +248,59 @@ fn account_row(
     state: &mut AppState,
 ) {
     let is_active = active == Some(account.uuid.as_str());
-    egui::Frame::new()
-        .fill(theme.card_bg)
-        .stroke(egui::Stroke::new(
-            1.0,
-            if is_active {
-                theme.accent_start
-            } else {
-                theme.border()
-            },
-        ))
-        .corner_radius(egui::CornerRadius::same(8))
-        .inner_margin(egui::Margin::same(10))
-        .show(ui, |ui| {
-            if is_active {
-                let (rect, _) = ui.allocate_exact_size(
-                    egui::vec2(ui.available_width(), 3.0),
-                    egui::Sense::hover(),
-                );
-                theme.gradient_rect(ui.painter(), rect, 1.5);
-                ui.add_space(4.0);
-            }
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(&account.username)
-                                .size(15.0)
-                                .strong()
-                                .color(theme.text),
+    anim::hover_scale_scope(ui, |ui| {
+        egui::Frame::new()
+            .fill(theme.card_bg)
+            .stroke(egui::Stroke::new(
+                1.0,
+                if is_active {
+                    theme.accent_start
+                } else {
+                    theme.border()
+                },
+            ))
+            .corner_radius(egui::CornerRadius::same(8))
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                if is_active {
+                    let (rect, _) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), 3.0),
+                        egui::Sense::hover(),
+                    );
+                    theme.gradient_rect(ui.painter(), rect, 1.5);
+                    ui.add_space(4.0);
+                }
+                let actions = |ui: &mut Ui, state: &mut AppState| {
+                    ui.horizontal_wrapped(|ui| {
+                        if theme.button(ui, "Log out", false, true).clicked() {
+                            let uuid = account.uuid.clone();
+                            state.send(AppCommand::RemoveAccount { uuid });
+                        }
+                        if theme
+                            .button(
+                                ui,
+                                if is_active { "Active" } else { "Set active" },
+                                is_active,
+                                !is_active,
+                            )
+                            .clicked()
+                        {
+                            state.send(AppCommand::SetActiveAccount {
+                                uuid: account.uuid.clone(),
+                            });
+                        }
+                    });
+                };
+                let info = |ui: &mut Ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&account.username)
+                                    .size(15.0)
+                                    .strong()
+                                    .color(theme.text),
+                            )
+                            .wrap(),
                         );
                         if is_active {
                             theme.badge(ui, "Active", theme.success);
@@ -291,26 +318,19 @@ fn account_row(
                             account.expires_at.format("%Y-%m-%d %H:%M UTC")
                         ),
                     );
-                });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if theme.button(ui, "Log out", false, true).clicked() {
-                        let uuid = account.uuid.clone();
-                        state.send(AppCommand::RemoveAccount { uuid });
-                    }
-                    if theme
-                        .button(
-                            ui,
-                            if is_active { "Active" } else { "Set active" },
-                            is_active,
-                            !is_active,
-                        )
-                        .clicked()
-                    {
-                        state.send(AppCommand::SetActiveAccount {
-                            uuid: account.uuid.clone(),
+                };
+                if is_narrow(ui, 520.0) {
+                    info(ui);
+                    ui.add_space(4.0);
+                    actions(ui, state);
+                } else {
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| info(ui));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            actions(ui, state);
                         });
-                    }
-                });
+                    });
+                }
             });
-        });
+    });
 }

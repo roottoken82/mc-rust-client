@@ -9,11 +9,12 @@ use egui::{
 };
 use platform::Paths;
 use vesper_core::model::JavaSource;
-use vesper_core::theme::{Theme as CoreTheme, builtin_themes, classic};
+use vesper_core::theme::{Theme as CoreTheme, ThemeColors, builtin_themes, classic};
 
 use crate::pages::{error_line, muted, page_header};
 use crate::state::{AppState, DataDirPref, LauncherPrefs};
 use crate::theme::{Theme, export_theme_json, parse_hex_color};
+use crate::ui::anim;
 
 pub fn show(ui: &mut Ui, state: &mut AppState) {
     let theme = state.theme;
@@ -40,7 +41,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
             DataDirPref::Custom(_) => 2,
         };
         let previous = choice;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.radio_value(&mut choice, 0, "Portable");
             ui.radio_value(&mut choice, 1, "Standard");
             ui.radio_value(&mut choice, 2, "Custom");
@@ -53,17 +54,17 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
             };
         }
         if choice == 2 {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("Custom path").color(theme.text_secondary));
                 ui.add(
                     egui::TextEdit::singleline(&mut state.settings_custom_dir)
-                        .desired_width(420.0)
+                        .desired_width(320.0)
                         .hint_text("/path/to/vesper-data"),
                 );
             });
         }
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if theme.button(ui, "Apply data directory", true, true).clicked() {
                 let pref = match choice {
                     0 => DataDirPref::Portable,
@@ -108,7 +109,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
     theme.card().show(ui, |ui| {
         theme.section_heading(ui, "Launcher preferences");
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Default memory for new profiles").color(theme.text_secondary));
             ui.add(
                 egui::DragValue::new(&mut state.settings_default_memory)
@@ -117,7 +118,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                     .suffix(" MB"),
             );
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Default Java for new profiles").color(theme.text_secondary));
             let mut kind = match &state.settings_default_java {
                 JavaSource::Auto => 0,
@@ -133,9 +134,15 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                 })
                 .width(170.0)
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut kind, 0, "Auto");
-                    ui.selectable_value(&mut kind, 1, "Managed major");
-                    ui.selectable_value(&mut kind, 2, "Manual executable");
+                    anim::animated_popup_content(
+                        ui,
+                        egui::Id::unique("settings_java_kind_popup"),
+                        |ui| {
+                            ui.selectable_value(&mut kind, 0, "Auto");
+                            ui.selectable_value(&mut kind, 1, "Managed major");
+                            ui.selectable_value(&mut kind, 2, "Manual executable");
+                        },
+                    );
                 });
             if kind != previous {
                 state.settings_default_java = match kind {
@@ -147,9 +154,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                 };
             }
             match &mut state.settings_default_java {
-                JavaSource::Auto => {
-                    muted(ui, &theme, "Resolve managed or system Java automatically.");
-                }
+                JavaSource::Auto => {}
                 JavaSource::Managed { major } => {
                     ui.add(
                         egui::DragValue::new(major)
@@ -167,6 +172,9 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                 }
             }
         });
+        if matches!(state.settings_default_java, JavaSource::Auto) {
+            muted(ui, &theme, "Resolve managed or system Java automatically.");
+        }
         ui.add_space(4.0);
         ui.label(
             RichText::new("Default JVM arguments")
@@ -196,6 +204,27 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                 Err(err) => state.notify_error("Could not save preferences", err),
             }
         }
+    });
+
+    ui.add_space(12.0);
+
+    // ----- motion ------------------------------------------------------------
+    theme.card().show(ui, |ui| {
+        theme.section_heading(ui, "Motion");
+        ui.add_space(4.0);
+        let mut reduced = state.prefs.reduce_motion;
+        if ui
+            .checkbox(&mut reduced, "Reduce motion (disable animations)")
+            .changed()
+            && let Err(err) = state.set_reduce_motion(reduced)
+        {
+            state.notify_error("Could not save motion preference", err);
+        }
+        muted(
+            ui,
+            &theme,
+            "Disables hover scaling, page transitions, animated sidebar/gradients, progress easing, toast motion, dropdown/dialog transitions, skeleton shimmer and smooth scrolling.",
+        );
     });
 
     ui.add_space(12.0);
@@ -249,6 +278,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
 
 fn appearance_section(ui: &mut Ui, state: &mut AppState) {
     let theme = state.theme;
+    let tier = crate::ui::layout_tier(ui.ctx());
     theme.card().show(ui, |ui| {
         theme.section_heading(ui, "Appearance");
         ui.add_space(4.0);
@@ -271,25 +301,23 @@ fn appearance_section(ui: &mut Ui, state: &mut AppState) {
             .chain(state.custom_themes.clone())
             .collect();
         let mut selected: Option<CoreTheme> = None;
-        ui.horizontal_wrapped(|ui| {
-            for candidate in &themes {
-                let is_active = candidate.id == active_id;
-                if theme_preview_card(ui, &theme, candidate, is_active).clicked() {
-                    selected = Some(candidate.clone());
-                }
+        crate::ui::card_grid(ui, 196.0, 5, &themes, |ui, _, candidate| {
+            let is_active = candidate.id == active_id;
+            if theme_preview_card(ui, &theme, candidate, is_active).clicked() {
+                selected = Some(candidate.clone());
             }
         });
-        if let Some(next) = selected {
-            if let Err(err) = state.select_theme(next) {
-                state.notify_error("Could not switch theme", err);
-            }
+        if let Some(next) = selected
+            && let Err(err) = state.select_theme(next)
+        {
+            state.notify_error("Could not switch theme", err);
         }
 
         ui.add_space(12.0);
         theme.divider(ui);
         ui.add_space(12.0);
 
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(
                 RichText::new("Edit active theme")
                     .size(16.0)
@@ -313,53 +341,31 @@ fn appearance_section(ui: &mut Ui, state: &mut AppState) {
             "Edit the name and semantic hex colors (#rrggbb). Saving edits made to a built-in creates a custom copy.",
         );
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Name").color(theme.text_secondary));
             ui.add(
                 egui::TextEdit::singleline(&mut state.client_theme.name)
-                    .desired_width(320.0)
+                    .desired_width(300.0)
                     .hint_text("Theme name"),
             );
         });
         ui.add_space(4.0);
-        ui.columns(2, |columns| {
+        if tier >= crate::ui::LayoutTier::Medium && ui.available_width() >= 520.0 {
+            ui.columns(2, |columns| {
+                let colors = &mut state.client_theme.colors;
+                columns[0].with_layout(egui::Layout::top_down(Align::LEFT), |ui| {
+                    color_editors(ui, &theme, colors, true);
+                });
+                columns[1].with_layout(egui::Layout::top_down(Align::LEFT), |ui| {
+                    color_editors(ui, &theme, colors, false);
+                });
+            });
+        } else {
             let colors = &mut state.client_theme.colors;
-            color_edit(
-                &mut columns[0],
-                &theme,
-                "Background",
-                &mut colors.background,
-            );
-            color_edit(&mut columns[0], &theme, "Sidebar", &mut colors.sidebar);
-            color_edit(&mut columns[0], &theme, "Card", &mut colors.card);
-            color_edit(&mut columns[0], &theme, "Elevated", &mut colors.elevated);
-            color_edit(&mut columns[0], &theme, "Text", &mut colors.text);
-            color_edit(
-                &mut columns[0],
-                &theme,
-                "Text secondary",
-                &mut colors.text_secondary,
-            );
-            color_edit(&mut columns[0], &theme, "Border", &mut colors.border);
-            color_edit(
-                &mut columns[0],
-                &theme,
-                "Accent start",
-                &mut colors.accent_start,
-            );
-            color_edit(
-                &mut columns[1],
-                &theme,
-                "Accent end",
-                &mut colors.accent_end,
-            );
-            color_edit(&mut columns[1], &theme, "Hover", &mut colors.hover);
-            color_edit(&mut columns[1], &theme, "Focus", &mut colors.focus);
-            color_edit(&mut columns[1], &theme, "Selection", &mut colors.selection);
-            color_edit(&mut columns[1], &theme, "Success", &mut colors.success);
-            color_edit(&mut columns[1], &theme, "Warning", &mut colors.warning);
-            color_edit(&mut columns[1], &theme, "Error", &mut colors.error);
-        });
+            color_editors(ui, &theme, colors, true);
+            ui.add_space(4.0);
+            color_editors(ui, &theme, colors, false);
+        }
         ui.add_space(6.0);
         let (rect, _) = ui.allocate_exact_size(
             egui::vec2(ui.available_width().min(260.0), 6.0),
@@ -367,7 +373,7 @@ fn appearance_section(ui: &mut Ui, state: &mut AppState) {
         );
         theme.gradient_rect(ui.painter(), rect, 3.0);
         ui.add_space(8.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if theme.button(ui, "Create custom theme", false, true).clicked() {
                 state.create_custom_theme();
                 state.notify_success(
@@ -417,7 +423,7 @@ fn appearance_section(ui: &mut Ui, state: &mut AppState) {
                 .hint_text(r#"{"format":"vesper-theme","version":1,"theme":{...}}"#),
         );
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if theme.button(ui, "Export JSON", false, true).clicked() {
                 match export_theme_json(&state.client_theme) {
                     Ok(json) => {
@@ -452,6 +458,27 @@ fn appearance_section(ui: &mut Ui, state: &mut AppState) {
     });
 }
 
+fn color_editors(ui: &mut Ui, theme: &Theme, colors: &mut ThemeColors, left: bool) {
+    if left {
+        color_edit(ui, theme, "Background", &mut colors.background);
+        color_edit(ui, theme, "Sidebar", &mut colors.sidebar);
+        color_edit(ui, theme, "Card", &mut colors.card);
+        color_edit(ui, theme, "Elevated", &mut colors.elevated);
+        color_edit(ui, theme, "Text", &mut colors.text);
+        color_edit(ui, theme, "Text secondary", &mut colors.text_secondary);
+        color_edit(ui, theme, "Border", &mut colors.border);
+        color_edit(ui, theme, "Accent start", &mut colors.accent_start);
+    } else {
+        color_edit(ui, theme, "Accent end", &mut colors.accent_end);
+        color_edit(ui, theme, "Hover", &mut colors.hover);
+        color_edit(ui, theme, "Focus", &mut colors.focus);
+        color_edit(ui, theme, "Selection", &mut colors.selection);
+        color_edit(ui, theme, "Success", &mut colors.success);
+        color_edit(ui, theme, "Warning", &mut colors.warning);
+        color_edit(ui, theme, "Error", &mut colors.error);
+    }
+}
+
 fn theme_preview_card(
     ui: &mut Ui,
     ui_theme: &Theme,
@@ -459,6 +486,9 @@ fn theme_preview_card(
     active: bool,
 ) -> Response {
     let preview = Theme::from_core(candidate);
+    let ctx = ui.ctx().clone();
+    let layer = ui.layer_id();
+    let start = anim::layer_start(&ctx, layer);
     let frame = Frame::new()
         .fill(preview.background)
         .stroke(Stroke::new(
@@ -474,11 +504,15 @@ fn theme_preview_card(
     let inner = frame.show(ui, |ui| {
         ui.set_width(176.0);
         ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(&candidate.name)
-                    .size(13.0)
-                    .strong()
-                    .color(preview.text),
+            ui.add_sized(
+                egui::vec2(118.0, 18.0),
+                egui::Label::new(
+                    RichText::new(&candidate.name)
+                        .size(13.0)
+                        .strong()
+                        .color(preview.text),
+                )
+                .truncate(),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if active {
@@ -523,15 +557,11 @@ fn theme_preview_card(
             egui::vec2(34.0, rect.height() - 12.0),
         );
         painter.rect_filled(sidebar, CornerRadius::same(4), preview.sidebar);
-        let nav = egui::Rect::from_min_size(
-            sidebar.min + egui::vec2(5.0, 8.0),
-            egui::vec2(24.0, 6.0),
-        );
+        let nav =
+            egui::Rect::from_min_size(sidebar.min + egui::vec2(5.0, 8.0), egui::vec2(24.0, 6.0));
         preview.gradient_rect(painter, nav, 3.0);
-        let nav_rest = egui::Rect::from_min_size(
-            sidebar.min + egui::vec2(5.0, 20.0),
-            egui::vec2(18.0, 4.0),
-        );
+        let nav_rest =
+            egui::Rect::from_min_size(sidebar.min + egui::vec2(5.0, 20.0), egui::vec2(18.0, 4.0));
         painter.rect_filled(nav_rest, CornerRadius::same(2), preview.text_secondary);
         let card = egui::Rect::from_min_size(
             rect.min + egui::vec2(48.0, 8.0),
@@ -544,51 +574,53 @@ fn theme_preview_card(
             Stroke::new(1.0, preview.border_color),
             StrokeKind::Inside,
         );
-        let title_line = egui::Rect::from_min_size(
-            card.min + egui::vec2(6.0, 7.0),
-            egui::vec2(60.0, 4.0),
-        );
+        let title_line =
+            egui::Rect::from_min_size(card.min + egui::vec2(6.0, 7.0), egui::vec2(60.0, 4.0));
         painter.rect_filled(title_line, CornerRadius::same(2), preview.text);
-        let text_line = egui::Rect::from_min_size(
-            card.min + egui::vec2(6.0, 16.0),
-            egui::vec2(42.0, 3.0),
-        );
+        let text_line =
+            egui::Rect::from_min_size(card.min + egui::vec2(6.0, 16.0), egui::vec2(42.0, 3.0));
         painter.rect_filled(text_line, CornerRadius::same(2), preview.text_secondary);
-        let button = egui::Rect::from_min_size(
-            rect.min + egui::vec2(48.0, 44.0),
-            egui::vec2(64.0, 14.0),
-        );
+        let button =
+            egui::Rect::from_min_size(rect.min + egui::vec2(48.0, 44.0), egui::vec2(64.0, 14.0));
         preview.gradient_rect(painter, button, 4.0);
-        let chip = egui::Rect::from_min_size(
-            rect.min + egui::vec2(118.0, 47.0),
-            egui::vec2(18.0, 8.0),
-        );
+        let chip =
+            egui::Rect::from_min_size(rect.min + egui::vec2(118.0, 47.0), egui::vec2(18.0, 8.0));
         painter.rect_filled(chip, CornerRadius::same(3), preview.elevated);
         for (index, color) in [preview.success, preview.warning, preview.error]
             .into_iter()
             .enumerate()
         {
-            let center = rect.min
-                + egui::vec2(rect.width() - 12.0 - index as f32 * 9.0, 17.0);
+            let center = rect.min + egui::vec2(rect.width() - 12.0 - index as f32 * 9.0, 17.0);
             painter.circle_filled(center, 3.0, color);
         }
     });
     let response = ui.interact(
         inner.response.rect,
-        ui.scope_id()
-            .with(("theme_preview", candidate.id.as_str())),
+        ui.scope_id().with(("theme_preview", candidate.id.as_str())),
         Sense::click(),
     );
+    let end = anim::layer_end(&ctx, layer);
+    let scale = anim::hover_scale(
+        &ctx,
+        response.id.with("hover_scale"),
+        response.hovered(),
+        0.03,
+    );
+    anim::scale_shapes(&ctx, layer, start, end, inner.response.rect, scale);
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            inner.response.rect.expand(2.0),
+            CornerRadius::same(12),
+            Stroke::new(2.0, ui_theme.focus),
+            StrokeKind::Inside,
+        );
+    }
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
 fn color_edit(ui: &mut Ui, theme: &Theme, label: &str, value: &mut String) {
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(label)
-                .size(12.0)
-                .color(theme.text_secondary),
-        );
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(label).size(12.0).color(theme.text_secondary));
         ui.add(
             egui::TextEdit::singleline(value)
                 .desired_width(110.0)
@@ -596,8 +628,7 @@ fn color_edit(ui: &mut Ui, theme: &Theme, label: &str, value: &mut String) {
         );
         if let Some(color) = parse_hex_color(value) {
             let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), Sense::hover());
-            ui.painter()
-                .rect_filled(rect, CornerRadius::same(4), color);
+            ui.painter().rect_filled(rect, CornerRadius::same(4), color);
             ui.painter().rect_stroke(
                 rect,
                 CornerRadius::same(4),
