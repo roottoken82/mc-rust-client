@@ -283,7 +283,11 @@ fn preview_card(
             theme,
         );
         ui.add_space(4.0);
-        muted(ui, theme, "Drag to rotate · scroll to zoom · rotates automatically");
+        muted(
+            ui,
+            theme,
+            "Drag to rotate · scroll to zoom · rotates automatically",
+        );
 
         if let Some(entry) = selected_entry {
             ui.add_space(8.0);
@@ -347,8 +351,7 @@ fn preview_card(
                         Err(err) => state.notify_error("Favorite update failed", err),
                     }
                 }
-                let confirming =
-                    state.skin_delete_confirm.as_deref() == Some(entry.id.as_str());
+                let confirming = state.skin_delete_confirm.as_deref() == Some(entry.id.as_str());
                 if confirming {
                     if theme.button(ui, "Confirm delete", true, true).clicked() {
                         delete_skin(ui, state, &entry.id, &entry.name, theme);
