@@ -42,7 +42,7 @@ Legend: ✅ BESTANDEN · ❌ FEHLGESCHLAGEN · ⛔ BLOCKIERT · ➖ NICHT GETEST
 |------|-------|--------|----|--------|--------|---------|-------|
 | 2026-12-16 | debug `launcher/target/debug/rosty` | `c77b51b` | Fedora 44 WSL (WSLg) | 3 | 0 | 4 | Steps 1-6 + scroll/Open Profiles; X11/Xwayland backend forced; 1 open layout bug (#1) |
 | 2026-12-17 | release `launcher/target/release/rosty` | `821fc2e` | Fedora 44 WSL (WSLg) | 3 | 0 | 4 | Regression re-test after security fixes (X11/Xwayland forced): Home/Profiles/Settings render and navigate. Bug #1 confirmed fixed at 900×600 — footer (Data path, v0.1.0) visible, sidebar scrolls to Active profile/Account. No regression. Shots `release-821fc2e-*.png` |
-| 2026-12-17 | debug `launcher/target/debug/vesper` (copied to fresh portable dir `launcher/target/debug-theme-qa/`) | `cd2a173` | Fedora 44 WSL (WSLg) | 6 | 2 | 0 | Theme system test: `cargo build -p app` clean; X11/Xwayland forced; fresh portable data dir; Classic default, 8 presets, custom create → edit `#1E3A5F` → Save → relaunch persistence, Reset to Classic. Bugs: #2 theme gallery card layout broken; #3 contrast failures Classic/Porcelain. Shots `theme-*.png` |
+| 2026-12-17 | debug `launcher/target/debug/rosty` (copied to fresh portable dir `launcher/target/debug-theme-qa/`) | `cd2a173` | Fedora 44 WSL (WSLg) | 6 | 2 | 0 | Theme system test: `cargo build -p app` clean; X11/Xwayland forced; fresh portable data dir; Classic default, 8 presets, custom create → edit `#1E3A5F` → Save → relaunch persistence, Reset to Classic. Bugs: #2 theme gallery card layout broken; #3 contrast failures Classic/Porcelain. Shots `theme-*.png` |
 
 ## Bugs
 

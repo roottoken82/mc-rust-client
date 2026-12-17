@@ -15,6 +15,6 @@ pub use sync::*;
 pub use theme::{Theme, ThemeColors, builtin, builtin_themes, classic};
 
 /// Canonical client identity shared across launcher and mods.
-pub const CLIENT_NAME: &str = "rosty";
+pub const CLIENT_NAME: &str = "Rosty Client";
 /// Stable client version reported in the sync payload and user agent.
 pub const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
