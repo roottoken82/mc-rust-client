@@ -41,9 +41,22 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
 
         if !client_id_configured {
             show_mce_steps(ui, &theme);
-            if state.auth_flow.is_some() && theme.button(ui, "Dismiss", false, true).clicked() {
-                state.dismiss_auth();
-            }
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                if theme
+                    .button(ui, "Sign in with Microsoft", false, true)
+                    .clicked()
+                {
+                    state.set_auth_error(
+                        "Microsoft sign-in is not configured. Register an Azure app, complete MCE review, and set ROSTY_MS_CLIENT_ID (see docs/development/MCE-REVIEW.md).",
+                    );
+                }
+                if state.auth_flow.is_some()
+                    && theme.button(ui, "Dismiss", false, true).clicked()
+                {
+                    state.dismiss_auth();
+                }
+            });
         } else if state.auth_starting {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -229,7 +242,6 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
         });
         if let Some(error) = &state.auth_error
             && show_error
-            && client_id_configured
         {
             ui.add_space(6.0);
             error_line(ui, &theme, error);
@@ -268,36 +280,46 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
 }
 
 fn show_mce_steps(ui: &mut Ui, theme: &Theme) {
-    ui.label(
-        RichText::new("Microsoft sign-in is not configured")
-            .size(15.0)
-            .strong()
-            .color(theme.text),
-    );
-    ui.add_space(4.0);
-    muted(
-        ui,
-        theme,
-        "No public or third-party client id is bundled. Register your own Azure application and complete Minecraft API access review:",
-    );
-    ui.add_space(4.0);
-    let steps = [
-        format!(
-            "1. In the Azure portal, register an app named \"Rosty Client\" (Personal Microsoft accounts only) with Web redirect URI {REDIRECT_URI}."
-        ),
-        "2. Add the delegated API permission XboxLive.signin; offline_access is requested in the scope.".to_string(),
-        "3. Submit the application (client) id at https://aka.ms/mce-reviewappid for Minecraft API review and wait for approval.".to_string(),
-        "4. Set ROSTY_MS_CLIENT_ID to your Application (client) id and restart Rosty.".to_string(),
-    ];
-    for step in &steps {
-        ui.add(egui::Label::new(RichText::new(step).size(13.0).color(theme.text_secondary)).wrap());
-    }
-    ui.add_space(4.0);
-    muted(
-        ui,
-        theme,
-        "See docs/development/MCE-REVIEW.md for the full procedure.",
-    );
+    egui::Frame::new()
+        .fill(theme.soft(theme.warning, 0.10))
+        .stroke(egui::Stroke::new(1.0, theme.soft(theme.warning, 0.45)))
+        .corner_radius(egui::CornerRadius::same(10))
+        .inner_margin(egui::Margin::same(12))
+        .show(ui, |ui| {
+            ui.label(
+                RichText::new("Microsoft sign-in is not configured")
+                    .size(15.0)
+                    .strong()
+                    .color(theme.text),
+            );
+            ui.add_space(4.0);
+            muted(
+                ui,
+                theme,
+                "No public or third-party client id is bundled. Register your own Azure application and complete Minecraft API access review:",
+            );
+            ui.add_space(4.0);
+            let steps = [
+                format!(
+                    "1. In the Azure portal, register an app named \"Rosty Client\" (Personal Microsoft accounts only) with Web redirect URI {REDIRECT_URI}."
+                ),
+                "2. Add the delegated API permission XboxLive.signin; offline_access is requested in the scope.".to_string(),
+                "3. Submit the application (client) id at https://aka.ms/mce-reviewappid for Minecraft API review and wait for approval.".to_string(),
+                "4. Set ROSTY_MS_CLIENT_ID to your Application (client) id and restart Rosty.".to_string(),
+            ];
+            for step in &steps {
+                ui.add(
+                    egui::Label::new(RichText::new(step).size(13.0).color(theme.text_secondary))
+                        .wrap(),
+                );
+            }
+            ui.add_space(4.0);
+            muted(
+                ui,
+                theme,
+                "See docs/development/MCE-REVIEW.md for the full procedure.",
+            );
+        });
 }
 
 fn account_row(
