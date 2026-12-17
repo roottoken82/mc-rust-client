@@ -7,8 +7,6 @@ use serde::de::DeserializeOwned;
 use crate::db::Database;
 use crate::error::Result;
 
-/// Key under which the launcher-level theme lives.
-pub const KEY_THEME: &str = "theme";
 /// Key under which launcher-level preferences live (language, data dir mode…).
 pub const KEY_LAUNCHER: &str = "launcher";
 

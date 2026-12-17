@@ -132,11 +132,6 @@ pub fn is_narrow(ui: &Ui, breakpoint: f32) -> bool {
     layout_tier(ui.ctx()) == LayoutTier::Compact || ui.available_width() < breakpoint
 }
 
-/// Set a width that never exceeds the available space.
-pub fn clamp_width(ui: &Ui, desired: f32) -> f32 {
-    desired.min(ui.available_width().max(0.0))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -2,7 +2,7 @@
 //! this module owns the SQL and the column↔`Profile` mapping.
 
 use chrono::{DateTime, Utc};
-use rosty_core::model::{Channel, LoaderConfig, LoaderKind, Profile};
+use rosty_core::model::{Channel, LoaderConfig, Profile};
 use rosty_core::sync::SyncPayload;
 use uuid::Uuid;
 
@@ -184,7 +184,7 @@ fn decode(row: &rusqlite::Row<'_>) -> std::result::Result<Profile, rusqlite::Err
             _ => Channel::Release,
         },
         loader: LoaderConfig {
-            kind: LoaderKind::from_str(&loader_kind).unwrap_or_default(),
+            kind: loader_kind.parse().unwrap_or_default(),
             version: loader_version,
         },
         java: serde_json::from_str(&java_source).unwrap_or_default(),
@@ -205,7 +205,7 @@ fn decode(row: &rusqlite::Row<'_>) -> std::result::Result<Profile, rusqlite::Err
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rosty_core::model::{ModEntry, ResourcePackEntry};
+    use rosty_core::model::{LoaderKind, ModEntry, ResourcePackEntry};
 
     fn sample() -> Profile {
         let mut p = Profile::new(

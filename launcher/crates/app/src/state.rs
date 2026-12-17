@@ -136,7 +136,7 @@ pub enum BannerKind {
     Failed,
 }
 
-/// A dismissible status banner shown above the active page.
+/// Status banner payload queued as a toast notification.
 #[derive(Debug, Clone)]
 pub struct Banner {
     pub kind: BannerKind,
@@ -152,7 +152,6 @@ pub struct Toast {
     pub kind: BannerKind,
     pub title: String,
     pub detail: Option<String>,
-    pub created: Instant,
     pub expires: Instant,
     pub closing: Option<Instant>,
 }
@@ -236,7 +235,6 @@ pub struct AuthFlowState {
 /// State shared between the egui thread and background tokio tasks.
 #[derive(Clone, Default)]
 pub struct SharedState {
-    pub banner: Option<Banner>,
     /// Notifications queued for the UI thread to turn into toasts.
     pub pending_toasts: Vec<Banner>,
     pub status_log: Vec<StatusEntry>,
@@ -281,12 +279,11 @@ impl SharedState {
             title: title.into(),
             detail,
         };
-        self.pending_toasts.push(banner.clone());
+        self.pending_toasts.push(banner);
         if self.pending_toasts.len() > 16 {
             let drain = self.pending_toasts.len() - 16;
             self.pending_toasts.drain(0..drain);
         }
-        self.banner = Some(banner);
     }
 
     pub fn push_status(&mut self, kind: BannerKind, message: impl Into<String>) {
@@ -589,7 +586,6 @@ pub struct AppState {
     pub page_anim_generation: u64,
     pub page_anim_primed: bool,
 
-    pub banner: Option<Banner>,
     pub toasts: Vec<Toast>,
     next_toast_id: u64,
     pub status_log: Vec<StatusEntry>,
@@ -793,7 +789,6 @@ impl AppState {
             page_anim_primed: false,
             profiles,
             selected_profile,
-            banner: None,
             toasts: Vec::new(),
             next_toast_id: 1,
             status_log: Vec::new(),
@@ -860,7 +855,6 @@ impl AppState {
             let skin_outcome = guard.skin_apply_outcome.take();
             (snapshot, dirty, pending_toasts, skin_outcome)
         };
-        self.banner = snapshot.banner;
         self.status_log = snapshot.status_log;
         self.download_jobs = snapshot.download_jobs;
         self.manifest = snapshot.manifest;
@@ -982,12 +976,6 @@ impl AppState {
     /// recent status log.
     pub fn report(&mut self, kind: BannerKind, title: impl Into<String>, detail: Option<String>) {
         let title = title.into();
-        let banner = Banner {
-            kind,
-            title: title.clone(),
-            detail: detail.clone(),
-        };
-        self.banner = Some(banner);
         let message = match &detail {
             Some(detail) if !detail.is_empty() => format!("{title}: {detail}"),
             _ => title.clone(),
@@ -1010,7 +998,6 @@ impl AppState {
             kind,
             title,
             detail,
-            created: now,
             expires: now + lifetime,
             closing: None,
         });
@@ -1043,11 +1030,6 @@ impl AppState {
 
     pub fn notify_success(&mut self, title: impl Into<String>, detail: Option<String>) {
         self.report(BannerKind::Success, title, detail);
-    }
-
-    pub fn dismiss_banner(&mut self) {
-        self.banner = None;
-        lock_shared(&self.shared).banner = None;
     }
 
     /// Remove a toast (for example after the user clicks it).

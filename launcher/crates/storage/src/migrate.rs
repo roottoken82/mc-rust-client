@@ -46,8 +46,7 @@ pub fn run(conn: &mut Connection) -> Result<()> {
     if current > target {
         return Err(StorageError::InvalidData(format!(
             "database schema version {current} is newer than supported {target}"
-        ))
-        .into());
+        )));
     }
 
     for &(version, sql) in MIGRATIONS.iter().filter(|(v, _)| *v > current) {

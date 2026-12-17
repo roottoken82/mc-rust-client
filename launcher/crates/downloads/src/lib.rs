@@ -261,15 +261,15 @@ impl DownloadManager {
             .map_err(|source| io_error(&part, source))?;
         drop(file);
 
-        if let Some(total) = total {
-            if downloaded != total {
-                let _ = tokio::fs::remove_file(&part).await;
-                return Err(DownloadError::Incomplete {
-                    url: url_text.clone(),
-                    expected: total,
-                    actual: downloaded,
-                });
-            }
+        if let Some(total) = total
+            && downloaded != total
+        {
+            let _ = tokio::fs::remove_file(&part).await;
+            return Err(DownloadError::Incomplete {
+                url: url_text.clone(),
+                expected: total,
+                actual: downloaded,
+            });
         }
 
         if let Some(checksum) = &req.checksum {
@@ -317,16 +317,6 @@ impl DownloadManager {
         let expected = validate_checksum(checksum)?;
         let actual = hash_for_checksum(path, checksum)?;
         Ok(actual.eq_ignore_ascii_case(expected))
-    }
-
-    /// SHA-1 hex digest of a file.
-    pub fn sha1_of(path: &Path) -> Result<String> {
-        hash_file::<Sha1>(path)
-    }
-
-    /// SHA-256 hex digest of a file.
-    pub fn sha256_of(path: &Path) -> Result<String> {
-        hash_file::<Sha256>(path)
     }
 }
 
@@ -381,10 +371,10 @@ fn parse_content_range(value: &str) -> Option<ContentRange> {
         "*" => None,
         raw => Some(raw.parse::<u64>().ok()?),
     };
-    if let Some(total) = total {
-        if total == 0 || end >= total {
-            return None;
-        }
+    if let Some(total) = total
+        && (total == 0 || end >= total)
+    {
+        return None;
     }
     Some(ContentRange { start, end, total })
 }

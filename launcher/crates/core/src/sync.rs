@@ -80,14 +80,14 @@ impl<'de> Deserialize<'de> for Rgba {
 }
 
 impl Rgba {
-    pub const fn rgba(r: f32, g: f32, b: f32, a: f32) -> Self {
+    pub const fn new(r: f32, g: f32, b: f32, a: f32) -> Self {
         Self { r, g, b, a }
     }
 }
 
 impl Default for Rgba {
     fn default() -> Self {
-        Self::rgba(0.94, 0.96, 0.98, 1.0)
+        Self::new(0.94, 0.96, 0.98, 1.0)
     }
 }
 
@@ -139,7 +139,7 @@ impl Default for Background {
     fn default() -> Self {
         Self {
             enabled: false,
-            color: Rgba::rgba(0.10, 0.11, 0.15, 0.55),
+            color: Rgba::new(0.10, 0.11, 0.15, 0.55),
             radius: 4.0,
             border: false,
         }

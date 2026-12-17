@@ -6,7 +6,7 @@
 //! `pixels_per_point` is passed separately so rasterizers can choose texture
 //! resolution without changing layout size (DPI-independent layout).
 
-use egui::{Context, Rect, Response, Sense, Ui, Vec2, vec2};
+use egui::{Context, Rect, Ui, Vec2, vec2};
 
 /// Size/geometry passed to a preview renderer via the container callback.
 #[derive(Debug, Clone, Copy)]
@@ -15,8 +15,6 @@ pub struct PreviewMetrics {
     pub rect: Rect,
     /// Logical size of the preview (`rect.size()`).
     pub size: Vec2,
-    /// Requested width/height aspect ratio.
-    pub aspect_ratio: f32,
     /// Device pixel ratio, separate from logical layout size.
     pub pixels_per_point: f32,
 }
@@ -62,7 +60,6 @@ pub fn container<R>(
             let metrics = PreviewMetrics {
                 rect,
                 size,
-                aspect_ratio,
                 pixels_per_point,
             };
             add_contents(ui, metrics)
@@ -70,24 +67,6 @@ pub fn container<R>(
         .inner
     })
     .inner
-}
-
-/// Paint the common elevated preview backing with border and rounded corners.
-/// Renderers can call this before drawing their model.
-pub fn paint_backdrop(ui: &Ui, theme: &crate::theme::Theme, metrics: PreviewMetrics) -> Response {
-    let painter = ui.painter_at(metrics.rect);
-    painter.rect_filled(metrics.rect, egui::CornerRadius::same(10), theme.elevated);
-    painter.rect_stroke(
-        metrics.rect,
-        egui::CornerRadius::same(10),
-        egui::Stroke::new(1.0, theme.border()),
-        egui::StrokeKind::Inside,
-    );
-    ui.interact(
-        metrics.rect,
-        ui.scope_id().with("preview_backdrop"),
-        Sense::hover(),
-    )
 }
 
 /// Convenience wrapper that returns the ppp factor independently of the
