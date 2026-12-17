@@ -5,7 +5,7 @@ first.
 
 ## Goal
 
-Replace the legacy `login.live.com` flow (public client id `00000000402b5328`)
+Replace the legacy `login.live.com` flow (public client id `<legacy-public-client-id>`)
 with a proper Microsoft **Authorization Code + PKCE** flow using the operator's
 OWN Azure AD app registration. Add **auto-login** (session restore + silent
 refresh). Do NOT use any foreign/public client id.
@@ -14,7 +14,7 @@ refresh). Do NOT use any foreign/public client id.
 
 - `launcher/crates/auth/src/lib.rs`: has a device-code flow (Azure AD, env
   `ROSTY_MS_CLIENT_ID`), a legacy live.com auth-code flow (public id
-  `LIVE_CLIENT_ID = "00000000402b5328"`), encrypted at-rest token storage
+  `LIVE_CLIENT_ID = "<legacy-public-client-id>"`), encrypted at-rest token storage
   (`FileTokenStore`, AES-256-GCM), `refresh()` routed by token source, and a
   complete `complete_xbox_chain` (Xbox Live → XSTS → Minecraft login →
   entitlements → profile). Keep the storage + xbox chain + entitlements logic.
@@ -84,7 +84,7 @@ refresh). Do NOT use any foreign/public client id.
 ## Acceptance
 
 - `cargo build -p app` + `cargo test -p auth -p app` green; `cargo clippy` no new
-  warnings. No public/foreign client id remains (grep for `00000000402b5328`
+  warnings. No public/foreign client id remains (grep for `<legacy-public-client-id>`
   must be gone). No tokens in logs.
 
 ## Report

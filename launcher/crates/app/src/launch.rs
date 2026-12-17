@@ -439,7 +439,7 @@ pub async fn launch_profile(
         .ok_or_else(|| LaunchError::VersionNotFound(profile.game_version.clone()))?;
 
     let account = auth.active()?.ok_or(LaunchError::NoAccount)?;
-    let account = if account.is_expired() {
+    let account = if account.needs_relogin || account.is_expired() {
         auth.refresh(&account).await?
     } else {
         account
