@@ -31,6 +31,18 @@ Honest, up-to-date list of what is not done or cannot be verified here.
   primary path.
 - **Settings profiles / preset export-import (in-game)** — partially implemented.
 
+## Offline / demo
+
+- **Offline full-version launch without an account is NOT implemented** — the
+  official Minecraft Java Edition requires a Microsoft account that owns the
+  game (verified via the entitlements check). An offline "Steve" full launch
+  would bypass that purchase check, which the project deliberately does not do.
+  The launcher therefore shows "No account connected" + a sign-in prompt until
+  a legitimate sign-in occurs.
+- **Demo mode** — Minecraft's official demo requires a Microsoft demo account
+  and separate demo-version files; it is not implemented. It is not a shortcut
+  to the full version.
+
 ## Platform / security
 
 - Token storage: encrypted at rest (AES-256-GCM; machine key or passphrase).
