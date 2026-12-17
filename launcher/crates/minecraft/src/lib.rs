@@ -1137,7 +1137,7 @@ mod tests {
         assert!(args.contains(&"-Drosty.extra=1".to_string()));
         assert_eq!(args.iter().filter(|arg| arg.as_str() == "-cp").count(), 1);
         let cp_index = args.iter().position(|arg| arg == "-cp").expect("-cp");
-        let classpath = &args[cp_index + 1];
+        let classpath = args[cp_index + 1].replace('\\', "/");
         assert!(classpath.contains("versions/1.20.1/1.20.1.jar"));
         assert!(classpath.contains("alpha-1.0.jar"));
         let main_index = args
