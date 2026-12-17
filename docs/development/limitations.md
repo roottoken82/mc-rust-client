@@ -6,8 +6,11 @@ Honest, up-to-date list of what is not done or cannot be verified here.
 
 | Area | Status |
 |------|--------|
-| Rust workspace (8 crates) | ✅ 47 tests pass; `cargo check`/`test`/`clippy` clean; Windows (gnu) cross-compiles |
+| Rust workspace (8 crates) | ✅ 79 tests pass; `cargo check`/`test`/`clippy` clean; Windows (gnu) cross-compiles |
 | Launcher GUI | ✅ computer-control test: 8 pages render, navigation + resize verified (Linux WSLg/X11) |
+| Theme system (8 presets + custom) | ✅ GUI-QA: all presets switch, contrast-aware text, uniform gallery, persistence |
+| Responsive layout | ✅ breakpoints, sidebar collapse, window size/pos persistence (GUI-verified) |
+| Skin manager + 3D model | 🟡 implemented + unit-tested; account upload needs a real token (not exercised) |
 | Java mod (common) | ✅ 19 tests pass (sync contract + config) |
 | Java mod (fabric/forge/neoforge) | 🟡 build-verified only — no real client launched here (no GPU/account) |
 | Real Minecraft launch | ⛔ needs a valid owned account + interactive sign-in |
