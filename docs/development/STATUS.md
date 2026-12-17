@@ -11,7 +11,7 @@ Legend: ✅ implemented + tested · 🟡 implemented, not yet verified end-to-en
 | Skin manager + 3D player model preview (software cuboid rasterizer) | 🟡 upload needs a real account/token |
 | Profile create/edit/duplicate/delete/import/export | ✅ |
 | SQLite storage + migrations | ✅ |
-| Microsoft OAuth device code + refresh | 🟡 |
+| Microsoft OAuth Authorization Code + PKCE + auto-login | 🟡 needs operator client id + MCE approval |
 | Version manifest + version list | ✅ |
 | Library/asset resolution + download | 🟡 |
 | Managed Java runtime (Temurin) + manual selection | 🟡 |

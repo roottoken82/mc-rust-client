@@ -33,7 +33,7 @@ thiserror = "2"
 uuid = { version = "1", features = ["serde", "v4"] }
 chrono = { version = "0.4", features = ["serde"] }
 tracing = "0.1"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "process", "io-util"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "process", "io-util", "net"] }
 reqwest = { version = "0.13", features = ["form", "json", "stream", "rustls"], default-features = false }
 url = "2"
 hex = "0.4"

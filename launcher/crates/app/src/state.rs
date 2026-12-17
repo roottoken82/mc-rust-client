@@ -7,7 +7,10 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
-use auth::{Account, AuthManager, DeviceCodeResponse, FileTokenStore, PollResult, TokenStore};
+use auth::{
+    Account, AuthManager, AuthPhase, FileTokenStore, LOOPBACK_CODE_TTL, LoopbackCapture,
+    TokenStore,
+};
 use chrono::{DateTime, Utc};
 use downloads::{Checksum, DownloadManager, DownloadProgress, DownloadRequest};
 use minecraft::VersionManifest;
@@ -200,15 +203,19 @@ pub struct ModpackInfo {
     pub conflicts: Vec<ModConflict>,
 }
 
-/// Microsoft sign-in progress.
+/// Microsoft OAuth Authorization Code + PKCE sign-in progress.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuthFlowStatus {
-    /// Live.com auth-code flow: browser opened, waiting for pasted URL.
-    AwaitingCode,
-    Pending,
+    /// Building the authorize URL and opening the browser.
+    OpeningBrowser,
+    /// Browser sign-in in progress; waiting for the loopback redirect or a
+    /// pasted redirected URL.
+    WaitingForRedirect,
+    /// Exchanging the authorization code for Microsoft tokens.
+    ExchangingCode,
+    /// Completing Xbox Live, XSTS and Minecraft sign-in.
+    CompletingXbox,
     Succeeded,
-    Expired,
-    Declined,
     Failed(String),
     Canceled,
 }
@@ -222,17 +229,31 @@ pub struct SkinApplyOutcome {
     pub error: Option<String>,
 }
 
-/// In-flight sign-in flow displayed on the accounts page.
-#[derive(Debug, Clone)]
+/// In-flight sign-in flow displayed on the accounts page. Volatile only:
+/// `code_verifier` is never persisted or logged.
+#[derive(Clone)]
 pub struct AuthFlowState {
-    /// Present for the Azure AD device-code flow.
-    pub device: Option<DeviceCodeResponse>,
-    /// Authorization URL opened in the browser for the live.com flow.
+    /// Authorization URL opened in the browser.
     pub auth_url: Option<String>,
+    /// PKCE code verifier kept in memory until the code is exchanged.
+    pub code_verifier: Option<String>,
     pub status: AuthFlowStatus,
     pub started: Instant,
     pub message: Option<String>,
     pub cancel_requested: bool,
+}
+
+impl std::fmt::Debug for AuthFlowState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuthFlowState")
+            .field("auth_url", &self.auth_url)
+            .field("code_verifier", &"<redacted>")
+            .field("status", &self.status)
+            .field("started", &self.started)
+            .field("message", &self.message)
+            .field("cancel_requested", &self.cancel_requested)
+            .finish()
+    }
 }
 
 /// State shared between the egui thread and background tokio tasks.
@@ -325,10 +346,11 @@ pub enum AppCommand {
         profile_id: Uuid,
     },
     RefreshAccounts,
-    BeginDeviceCode,
+    RestoreSession,
     BeginAuthCode,
     CompleteAuthCode {
-        url: String,
+        code: String,
+        verifier: String,
     },
     SetActiveAccount {
         uuid: String,
@@ -353,7 +375,7 @@ enum CommandKind {
     InspectModpack,
     InstallModpack,
     RefreshAccounts,
-    BeginDeviceCode,
+    RestoreSession,
     BeginAuthCode,
     CompleteAuthCode,
     SetActiveAccount,
@@ -371,7 +393,7 @@ impl AppCommand {
             AppCommand::InspectModpack { .. } => CommandKind::InspectModpack,
             AppCommand::InstallModpack { .. } => CommandKind::InstallModpack,
             AppCommand::RefreshAccounts => CommandKind::RefreshAccounts,
-            AppCommand::BeginDeviceCode => CommandKind::BeginDeviceCode,
+            AppCommand::RestoreSession => CommandKind::RestoreSession,
             AppCommand::BeginAuthCode => CommandKind::BeginAuthCode,
             AppCommand::CompleteAuthCode { .. } => CommandKind::CompleteAuthCode,
             AppCommand::SetActiveAccount { .. } => CommandKind::SetActiveAccount,
@@ -634,7 +656,7 @@ pub struct AppState {
     pub auth_starting: bool,
     pub auth_flow: Option<AuthFlowState>,
     pub auth_error: Option<String>,
-    /// Pasted redirected URL for the live.com auth-code flow (never persisted).
+    /// Pasted redirected URL for the PKCE auth-code flow (never persisted).
     pub auth_redirect_url: String,
     pub accounts_loading: bool,
     pub accounts: Vec<Account>,
@@ -731,7 +753,7 @@ impl AppState {
             state.accounts_loading = true;
         }
         let _ = cmd_tx.send(AppCommand::FetchManifest);
-        let _ = cmd_tx.send(AppCommand::RefreshAccounts);
+        let _ = cmd_tx.send(AppCommand::RestoreSession);
 
         let profile_create = ProfileForm::new_default(&prefs);
         let profile_edit = selected_profile
@@ -1080,10 +1102,16 @@ impl AppState {
         self.auth_redirect_url.clear();
     }
 
-    /// Whether the Azure AD device-code flow is available. When false, the
-    /// live.com auth-code flow is used.
-    pub fn device_code_available(&self) -> bool {
-        lock_backend(&self.backend).auth.device_code_available()
+    /// Surface a local sign-in validation error in the accounts UI.
+    pub fn set_auth_error(&mut self, message: impl Into<String>) {
+        let message = message.into();
+        self.auth_error = Some(message.clone());
+        lock_shared(&self.shared).auth_error = Some(message);
+    }
+
+    /// Whether the operator's Azure AD client id is configured.
+    pub fn client_id_configured(&self) -> bool {
+        lock_backend(&self.backend).auth.client_id_configured()
     }
 
     pub fn cancel_job(&mut self, id: u64) {
@@ -1116,10 +1144,15 @@ impl AppState {
     }
 
     pub fn has_active_work(&self) -> bool {
-        let auth_pending = self
-            .auth_flow
-            .as_ref()
-            .is_some_and(|flow| flow.status == AuthFlowStatus::Pending);
+        let auth_pending = self.auth_flow.as_ref().is_some_and(|flow| {
+            matches!(
+                flow.status,
+                AuthFlowStatus::OpeningBrowser
+                    | AuthFlowStatus::WaitingForRedirect
+                    | AuthFlowStatus::ExchangingCode
+                    | AuthFlowStatus::CompletingXbox
+            )
+        });
         self.manifest_loading
             || self.mod_loading
             || self.mod_install_busy
@@ -2364,7 +2397,7 @@ async fn run_command(
                 state.accounts_error = None;
             }
             ctx.request_repaint();
-            let store = handle.token_store.load().map_err(|e| e.to_string())?;
+            let store = handle.token_store.load().map_err(|e| e.user_message())?;
             {
                 let mut state = lock_shared(&shared);
                 state.accounts = store.accounts;
@@ -2375,133 +2408,51 @@ async fn run_command(
             ctx.request_repaint();
             Ok(())
         }
-        AppCommand::BeginDeviceCode => {
+        AppCommand::RestoreSession => {
             {
                 let mut state = lock_shared(&shared);
-                state.auth_starting = true;
-                state.auth_cancel = false;
-                state.auth_error = None;
-                state.auth_flow = None;
+                state.accounts_loading = true;
+                state.accounts_error = None;
             }
             ctx.request_repaint();
-            let device = handle
-                .auth
-                .begin_device_code()
-                .await
-                .map_err(|e| e.to_string())?;
+            let restored = handle.auth.restore_session().await;
+            let store = handle.token_store.load();
             {
                 let mut state = lock_shared(&shared);
-                state.auth_starting = false;
-                if state.auth_cancel {
-                    state.auth_cancel = false;
-                    return Ok(());
-                }
-                state.auth_flow = Some(AuthFlowState {
-                    device: Some(device.clone()),
-                    auth_url: None,
-                    status: AuthFlowStatus::Pending,
-                    started: Instant::now(),
-                    message: Some("Waiting for authorization".to_string()),
-                    cancel_requested: false,
-                });
-            }
-            ctx.request_repaint();
-            let interval = Duration::from_secs(device.interval.max(1));
-            loop {
-                let (canceled, expired) = {
-                    let state = lock_shared(&shared);
-                    let flow = state.auth_flow.as_ref();
-                    let canceled = state.auth_cancel || flow.is_some_and(|f| f.cancel_requested);
-                    let expired = !canceled
-                        && flow.is_some_and(|f| f.started.elapsed().as_secs() >= device.expires_in);
-                    (canceled, expired)
-                };
-                if canceled {
-                    let mut state = lock_shared(&shared);
-                    state.auth_cancel = false;
-                    if let Some(flow) = state.auth_flow.as_mut() {
-                        flow.status = AuthFlowStatus::Canceled;
-                        flow.message = Some("Sign-in canceled".to_string());
-                    }
-                    ctx.request_repaint();
-                    return Ok(());
-                }
-                if expired {
-                    let mut state = lock_shared(&shared);
-                    if let Some(flow) = state.auth_flow.as_mut() {
-                        flow.status = AuthFlowStatus::Expired;
-                        flow.message = Some("Device code expired — start again".to_string());
-                    }
-                    state.push_status(BannerKind::Info, "Microsoft device code expired");
-                    ctx.request_repaint();
-                    return Ok(());
-                }
-                match handle.auth.poll(&device).await {
-                    Ok(PollResult::Pending) => {
-                        {
-                            let mut state = lock_shared(&shared);
-                            if let Some(flow) = state.auth_flow.as_mut() {
-                                flow.message = Some(
-                                    "Waiting for you to authorize the code in the browser"
-                                        .to_string(),
+                state.accounts_loading = false;
+                match store {
+                    Ok(store) => {
+                        state.accounts = store.accounts;
+                        state.active_uuid = store.active;
+                        match restored {
+                            Ok(Some(account)) => {
+                                state.active_uuid = Some(account.uuid.clone());
+                                if let Some(existing) =
+                                    state.accounts.iter_mut().find(|a| a.uuid == account.uuid)
+                                {
+                                    *existing = account.clone();
+                                }
+                                state.accounts_error = None;
+                                state.push_status(
+                                    BannerKind::Info,
+                                    format!("Restored session for {}", account.username),
                                 );
                             }
-                        }
-                        ctx.request_repaint();
-                        tokio::time::sleep(interval).await;
-                    }
-                    Ok(PollResult::Succeeded(account)) => {
-                        let (accounts, active) = persist_account(&handle, account.clone())?;
-                        let message = format!("Signed in as {}", account.username);
-                        {
-                            let mut state = lock_shared(&shared);
-                            state.accounts = accounts;
-                            state.active_uuid = active;
-                            state.accounts_error = None;
-                            if let Some(flow) = state.auth_flow.as_mut() {
-                                flow.status = AuthFlowStatus::Succeeded;
-                                flow.message = Some(message.clone());
+                            Ok(None) => {
+                                state.accounts_error = None;
                             }
-                            state.push_status(BannerKind::Success, message);
+                            Err(err) => {
+                                state.accounts_error = Some(err.user_message());
+                            }
                         }
-                        ctx.request_repaint();
-                        return Ok(());
-                    }
-                    Ok(PollResult::Expired) => {
-                        let mut state = lock_shared(&shared);
-                        if let Some(flow) = state.auth_flow.as_mut() {
-                            flow.status = AuthFlowStatus::Expired;
-                            flow.message = Some("Device code expired — start again".to_string());
-                        }
-                        state.push_status(BannerKind::Info, "Microsoft device code expired");
-                        ctx.request_repaint();
-                        return Ok(());
-                    }
-                    Ok(PollResult::Declined) => {
-                        let mut state = lock_shared(&shared);
-                        if let Some(flow) = state.auth_flow.as_mut() {
-                            flow.status = AuthFlowStatus::Declined;
-                            flow.message =
-                                Some("Authorization was declined in the browser".to_string());
-                        }
-                        state.push_status(BannerKind::Info, "Microsoft sign-in declined");
-                        ctx.request_repaint();
-                        return Ok(());
                     }
                     Err(err) => {
-                        let message = err.to_string();
-                        let mut state = lock_shared(&shared);
-                        if let Some(flow) = state.auth_flow.as_mut() {
-                            flow.status = AuthFlowStatus::Failed(message.clone());
-                            flow.message = Some(message.clone());
-                        }
-                        state.auth_error = Some(message.clone());
-                        state.push_status(BannerKind::Failed, format!("Sign-in failed: {message}"));
-                        ctx.request_repaint();
-                        return Ok(());
+                        state.accounts_error = Some(err.user_message());
                     }
                 }
             }
+            ctx.request_repaint();
+            Ok(())
         }
         AppCommand::BeginAuthCode => {
             {
@@ -2509,66 +2460,172 @@ async fn run_command(
                 state.auth_starting = true;
                 state.auth_cancel = false;
                 state.auth_error = None;
-                state.auth_flow = None;
-            }
-            ctx.request_repaint();
-            let url = handle
-                .auth
-                .begin_auth_code()
-                .await
-                .map_err(|e| e.to_string())?;
-            let open_result = open_in_browser(&url);
-            {
-                let mut state = lock_shared(&shared);
-                state.auth_starting = false;
-                if let Err(err) = open_result {
-                    state.auth_error = Some(err);
-                }
                 state.auth_flow = Some(AuthFlowState {
-                    device: None,
-                    auth_url: Some(url),
-                    status: AuthFlowStatus::AwaitingCode,
+                    auth_url: None,
+                    code_verifier: None,
+                    status: AuthFlowStatus::OpeningBrowser,
                     started: Instant::now(),
-                    message: Some(
-                        "Complete sign-in in the browser, then paste the redirected URL below."
-                            .to_string(),
-                    ),
+                    message: Some("Preparing Microsoft sign-in…".to_string()),
                     cancel_requested: false,
                 });
             }
             ctx.request_repaint();
-            Ok(())
+            let start = handle
+                .auth
+                .begin_auth_code()
+                .await
+                .map_err(|e| e.user_message())?;
+            let capture = match LoopbackCapture::bind().await {
+                Ok(capture) => Some(capture),
+                Err(err) => {
+                    tracing::warn!("loopback listener unavailable: {err}");
+                    None
+                }
+            };
+            let open_result = open_in_browser(&start.authorize_url);
+            {
+                let mut state = lock_shared(&shared);
+                state.auth_starting = false;
+                if let Err(err) = &open_result {
+                    state.auth_error =
+                        Some(format!("{err}. Copy the sign-in URL below into your browser."));
+                }
+                let message = if capture.is_some() {
+                    "Complete sign-in in your browser. This window updates automatically after the redirect; if it does not, paste the redirected URL below."
+                } else {
+                    "Loopback listener unavailable. Complete sign-in in your browser, then paste the redirected URL below."
+                };
+                if let Some(flow) = state.auth_flow.as_mut() {
+                    flow.auth_url = Some(start.authorize_url.clone());
+                    flow.code_verifier = Some(start.code_verifier.clone());
+                    flow.status = AuthFlowStatus::WaitingForRedirect;
+                    flow.message = Some(message.to_string());
+                }
+            }
+            ctx.request_repaint();
+
+            let Some(capture) = capture else {
+                loop {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    let (canceled, moved_on) = {
+                        let state = lock_shared(&shared);
+                        let flow = state.auth_flow.as_ref();
+                        let canceled =
+                            state.auth_cancel || flow.is_some_and(|flow| flow.cancel_requested);
+                        let moved_on = flow
+                            .is_none_or(|flow| flow.status != AuthFlowStatus::WaitingForRedirect);
+                        (canceled, moved_on)
+                    };
+                    if canceled {
+                        let mut state = lock_shared(&shared);
+                        state.auth_cancel = false;
+                        if let Some(flow) = state.auth_flow.as_mut() {
+                            flow.status = AuthFlowStatus::Canceled;
+                            flow.message = Some("Sign-in canceled".to_string());
+                            flow.code_verifier = None;
+                        }
+                        ctx.request_repaint();
+                        return Ok(());
+                    }
+                    if moved_on {
+                        return Ok(());
+                    }
+                }
+            };
+            let wait = capture.wait_for_code();
+            tokio::pin!(wait);
+            let deadline = tokio::time::Instant::now() + LOOPBACK_CODE_TTL;
+            loop {
+                let (canceled, moved_on) = {
+                    let state = lock_shared(&shared);
+                    let flow = state.auth_flow.as_ref();
+                    let canceled = state.auth_cancel || flow.is_some_and(|f| f.cancel_requested);
+                    let moved_on =
+                        flow.is_none_or(|f| f.status != AuthFlowStatus::WaitingForRedirect);
+                    (canceled, moved_on)
+                };
+                if canceled {
+                    let mut state = lock_shared(&shared);
+                    state.auth_cancel = false;
+                    if let Some(flow) = state.auth_flow.as_mut() {
+                        flow.status = AuthFlowStatus::Canceled;
+                        flow.message = Some("Sign-in canceled".to_string());
+                        flow.code_verifier = None;
+                    }
+                    ctx.request_repaint();
+                    return Ok(());
+                }
+                if moved_on {
+                    return Ok(());
+                }
+                tokio::select! {
+                    result = &mut wait => {
+                        match result {
+                            Ok(code) => {
+                                let verifier = {
+                                    let state = lock_shared(&shared);
+                                    if state.auth_cancel {
+                                        None
+                                    } else {
+                                        state
+                                            .auth_flow
+                                            .as_ref()
+                                            .filter(|flow| flow.status == AuthFlowStatus::WaitingForRedirect)
+                                            .and_then(|flow| flow.code_verifier.clone())
+                                    }
+                                };
+                                if let Some(verifier) = verifier {
+                                    return complete_auth_flow(&handle, &shared, &ctx, code, verifier).await;
+                                }
+                                return Ok(());
+                            }
+                            Err(err) => {
+                                let message = err.user_message();
+                                let mut state = lock_shared(&shared);
+                                state.auth_error = Some(message.clone());
+                                if let Some(flow) = state.auth_flow.as_mut() {
+                                    flow.status = AuthFlowStatus::Failed(message.clone());
+                                    flow.message = Some(message.clone());
+                                    flow.code_verifier = None;
+                                }
+                                state.push_status(BannerKind::Failed, format!("Sign-in failed: {message}"));
+                                ctx.request_repaint();
+                                return Ok(());
+                            }
+                        }
+                    }
+                    _ = tokio::time::sleep(Duration::from_millis(100)) => {
+                        if tokio::time::Instant::now() >= deadline {
+                            let message = "Sign-in timed out waiting for the browser redirect. Retry or paste the redirected URL.".to_string();
+                            let mut state = lock_shared(&shared);
+                            state.auth_error = Some(message.clone());
+                            if let Some(flow) = state.auth_flow.as_mut() {
+                                flow.status = AuthFlowStatus::Failed(message.clone());
+                                flow.message = Some(message.clone());
+                                flow.code_verifier = None;
+                            }
+                            state.push_status(BannerKind::Failed, format!("Sign-in failed: {message}"));
+                            ctx.request_repaint();
+                            return Ok(());
+                        }
+                    }
+                }
+            }
         }
-        AppCommand::CompleteAuthCode { url } => {
+        AppCommand::CompleteAuthCode { code, verifier } => {
             {
                 let mut state = lock_shared(&shared);
                 state.auth_error = None;
                 if let Some(flow) = state.auth_flow.as_mut() {
-                    flow.message = Some("Completing sign-in…".to_string());
+                    if flow.status != AuthFlowStatus::WaitingForRedirect {
+                        return Ok(());
+                    }
+                    flow.status = AuthFlowStatus::ExchangingCode;
+                    flow.message = Some("Exchanging authorization code for tokens…".to_string());
                 }
             }
             ctx.request_repaint();
-            let code = parse_code_from_url(&url)
-                .ok_or_else(|| "No authorization code found in the pasted URL".to_string())?;
-            let account = handle
-                .auth
-                .complete_auth_code(&code)
-                .await
-                .map_err(|e| e.to_string())?;
-            let (accounts, active) = persist_account(&handle, account.clone())?;
-            let message = format!("Signed in as {}", account.username);
-            {
-                let mut state = lock_shared(&shared);
-                state.accounts = accounts;
-                state.active_uuid = active;
-                state.accounts_error = None;
-                if let Some(flow) = state.auth_flow.as_mut() {
-                    flow.status = AuthFlowStatus::Succeeded;
-                    flow.message = Some(message.clone());
-                }
-                state.push_status(BannerKind::Success, message);
-            }
-            ctx.request_repaint();
+            complete_auth_flow(&handle, &shared, &ctx, code, verifier).await?;
             Ok(())
         }
         AppCommand::SetActiveAccount { uuid } => {
@@ -2651,12 +2708,17 @@ async fn apply_skin_upload(
     if account.uuid != expected_uuid {
         return Err("active account changed while applying the skin; retry".to_string());
     }
-    let account = if account.is_expired() {
+    let account = if account.needs_relogin || account.is_expired() {
         handle
             .auth
             .refresh(&account)
             .await
-            .map_err(|e| format!("Minecraft session expired and could not be refreshed: {e}"))?
+            .map_err(|e| {
+                format!(
+                    "Minecraft session expired and could not be refreshed: {}",
+                    e.user_message()
+                )
+            })?
     } else {
         account
     };
@@ -2672,6 +2734,99 @@ async fn apply_skin_upload(
         png,
     )
     .await
+}
+
+async fn complete_auth_flow(
+    handle: &BackendHandle,
+    shared: &Arc<Mutex<SharedState>>,
+    ctx: &egui::Context,
+    code: String,
+    verifier: String,
+) -> Result<(), String> {
+    {
+        let mut state = lock_shared(shared);
+        let canceled =
+            state.auth_cancel || state.auth_flow.as_ref().is_some_and(|flow| flow.cancel_requested);
+        if canceled {
+            state.auth_cancel = false;
+            if let Some(flow) = state.auth_flow.as_mut() {
+                flow.status = AuthFlowStatus::Canceled;
+                flow.message = Some("Sign-in canceled".to_string());
+                flow.code_verifier = None;
+            }
+            drop(state);
+            ctx.request_repaint();
+            return Ok(());
+        }
+        state.auth_error = None;
+        if let Some(flow) = state.auth_flow.as_mut() {
+            flow.status = AuthFlowStatus::ExchangingCode;
+            flow.message = Some("Exchanging authorization code for tokens…".to_string());
+            flow.code_verifier = Some(verifier.clone());
+        }
+    }
+    ctx.request_repaint();
+    let shared_ref = Arc::clone(shared);
+    let ctx_ref = ctx.clone();
+    let result = handle
+        .auth
+        .complete_auth_code_with_progress(&code, &verifier, move |phase| {
+            let (status, message) = match phase {
+                AuthPhase::ExchangingCode => (
+                    AuthFlowStatus::ExchangingCode,
+                    "Exchanging authorization code for tokens…",
+                ),
+                AuthPhase::CompletingXbox => (
+                    AuthFlowStatus::CompletingXbox,
+                    "Completing Xbox Live and Minecraft sign-in…",
+                ),
+            };
+            {
+                let mut state = lock_shared(&shared_ref);
+                if let Some(flow) = state.auth_flow.as_mut() {
+                    flow.status = status;
+                    flow.message = Some(message.to_string());
+                }
+            }
+            ctx_ref.request_repaint();
+        })
+        .await;
+    match result {
+        Ok(account) => {
+            let (accounts, active) = persist_account(handle, account.clone())?;
+            let message = format!("Signed in as {}", account.username);
+            {
+                let mut state = lock_shared(shared);
+                state.auth_starting = false;
+                state.auth_error = None;
+                state.accounts = accounts;
+                state.active_uuid = active;
+                state.accounts_error = None;
+                if let Some(flow) = state.auth_flow.as_mut() {
+                    flow.status = AuthFlowStatus::Succeeded;
+                    flow.message = Some(message.clone());
+                    flow.code_verifier = None;
+                }
+                state.push_status(BannerKind::Success, message);
+            }
+        }
+        Err(err) => {
+            let message = err.user_message();
+            {
+                let mut state = lock_shared(shared);
+                state.auth_starting = false;
+                state.auth_error = Some(message.clone());
+                if let Some(flow) = state.auth_flow.as_mut() {
+                    flow.status = AuthFlowStatus::Failed(message.clone());
+                    flow.message = Some(message.clone());
+                    flow.code_verifier = None;
+                }
+                state.push_status(BannerKind::Failed, format!("Sign-in failed: {message}"));
+            }
+        }
+    }
+    ctx.request_repaint();
+    Ok(())
 }
 
 fn persist_account(
@@ -2897,26 +3052,16 @@ fn report_command_error(kind: CommandKind, err: &str, shared: &Arc<Mutex<SharedS
             state.modpack_message = Some(format!("Install failed: {err}"));
             state.push_status(BannerKind::Failed, format!("Modpack install failed: {err}"));
         }
-        CommandKind::RefreshAccounts => {
+        CommandKind::RefreshAccounts | CommandKind::RestoreSession => {
             state.accounts_loading = false;
             state.accounts_error = Some(err.to_string());
-        }
-        CommandKind::BeginDeviceCode => {
-            state.auth_starting = false;
-            state.auth_error = Some(err.to_string());
-            if let Some(flow) = state.auth_flow.as_mut()
-                && flow.status == AuthFlowStatus::Pending
-            {
-                flow.status = AuthFlowStatus::Failed(err.to_string());
-                flow.message = Some(err.to_string());
-            }
         }
         CommandKind::BeginAuthCode => {
             state.auth_starting = false;
             state.auth_error = Some(err.to_string());
             state.auth_flow = Some(AuthFlowState {
-                device: None,
                 auth_url: None,
+                code_verifier: None,
                 status: AuthFlowStatus::Failed(err.to_string()),
                 started: Instant::now(),
                 message: Some(err.to_string()),
@@ -2926,10 +3071,14 @@ fn report_command_error(kind: CommandKind, err: &str, shared: &Arc<Mutex<SharedS
         CommandKind::CompleteAuthCode => {
             state.auth_error = Some(err.to_string());
             if let Some(flow) = state.auth_flow.as_mut()
-                && flow.status == AuthFlowStatus::AwaitingCode
+                && matches!(
+                    flow.status,
+                    AuthFlowStatus::ExchangingCode | AuthFlowStatus::CompletingXbox
+                )
             {
                 flow.status = AuthFlowStatus::Failed(err.to_string());
                 flow.message = Some(err.to_string());
+                flow.code_verifier = None;
             }
         }
         CommandKind::SetActiveAccount | CommandKind::RemoveAccount => {
@@ -3012,29 +3161,24 @@ mod tests {
 
     #[test]
     fn parse_code_from_url_handles_query_fragment_and_percent_encoding() {
-        let query =
-            "https://login.live.com/oauth20_desktop.srf?code=M.C107_BAY.2%2Babc%2Fdef&lc=1033";
+        let query = "http://localhost:53917/?code=M.C107_BAY.2%2Babc%2Fdef&lc=1033";
         assert_eq!(
             parse_code_from_url(query).as_deref(),
             Some("M.C107_BAY.2+abc/def")
         );
-        let fragment = "https://login.live.com/oauth20_desktop.srf#code=M.C107_BAY.xyz%3D&state=1";
+        let fragment = "http://localhost:53917/#code=M.C107_BAY.xyz%3D&state=1";
         assert_eq!(
             parse_code_from_url(fragment).as_deref(),
             Some("M.C107_BAY.xyz=")
         );
         assert_eq!(parse_code_from_url("  "), None);
+        assert_eq!(parse_code_from_url("http://localhost:53917/"), None);
         assert_eq!(
-            parse_code_from_url("https://login.live.com/oauth20_desktop.srf"),
+            parse_code_from_url("http://localhost:53917/?error=access_denied"),
             None
         );
         assert_eq!(
-            parse_code_from_url("https://login.live.com/oauth20_desktop.srf?error=access_denied"),
-            None
-        );
-        assert_eq!(
-            parse_code_from_url("login.live.com/oauth20_desktop.srf?code=M.C107_BAY.raw")
-                .as_deref(),
+            parse_code_from_url("localhost:53917/?code=M.C107_BAY.raw").as_deref(),
             Some("M.C107_BAY.raw")
         );
     }

@@ -6,7 +6,7 @@ You are in worktree branch `feat/live-auth`. Base = current main.
 
 Microsoft sign-in must work for personal (consumer) accounts WITHOUT the user
 providing an Azure AD client ID. Use the legacy `login.live.com` authorization
-code flow with the public Minecraft client ID `00000000402b5328` (the same
+code flow with the public Minecraft client ID `<legacy-public-client-id>` (the same
 client ID MultiMC/Prism Launcher use). This is legitimate (public, non-secret)
 and needs no app registration.
 
@@ -33,10 +33,10 @@ and needs no app registration.
   - token: `https://login.live.com/oauth20_token.srf`
   - redirect_uri: `https://login.live.com/oauth20_desktop.srf`
   - scope: `XboxLive.signin offline_access`
-  - client_id constant: `00000000402b5328`
+  - client_id constant: `<legacy-public-client-id>`
 - `pub async fn begin_auth_code(&self) -> Result<String>` returns the full
   authorize URL:
-  `https://login.live.com/oauth20_authorize.srf?client_id=00000000402b5328&response_type=code&redirect_uri=https%3A%2F%2Flogin.live.com%2Foauth20_desktop.srf&scope=XboxLive.signin%20offline_access`
+  `https://login.live.com/oauth20_authorize.srf?client_id=<legacy-public-client-id>&response_type=code&redirect_uri=https%3A%2F%2Flogin.live.com%2Foauth20_desktop.srf&scope=XboxLive.signin%20offline_access`
 - `pub async fn complete_auth_code(&self, code: &str) -> Result<Account>`:
   POST to the token endpoint (form-encoded) with `client_id`, `code`,
   `grant_type=authorization_code`, `redirect_uri`. Parse

@@ -11,8 +11,8 @@ third-party client id is bundled.
 2. Name: `Rosty Client`.
 3. Supported account types: **Personal Microsoft accounts only** (so
    `login.microsoftonline.com/consumers` is used).
-4. Redirect URI: **Web** → `http://localhost:<port>/` (the loopback port the
-   launcher listens on; see `auth/src/lib.rs`). You may add several ports.
+4. Redirect URI: **Web** → `http://localhost:53917/` (the fixed loopback port
+   the launcher listens on; see `REDIRECT_URI` in `auth/src/lib.rs`).
 5. Register, then note the **Application (client) ID** — supply it to the
    launcher via the `ROSTY_MS_CLIENT_ID` environment variable (or the operator
    config). It is a public identifier, not a secret.

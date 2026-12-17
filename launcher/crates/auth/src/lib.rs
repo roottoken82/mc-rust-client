@@ -1,7 +1,7 @@
-//! `auth` — Microsoft/Minecraft authentication via the live.com auth-code
-//! flow (default, no app registration) or the Azure AD device-code flow when a
-//! client id is configured, with token refresh and encrypted at-rest token
-//! storage.
+//! `auth` — Microsoft/Minecraft authentication via the Azure AD OAuth 2.0
+//! Authorization Code + PKCE flow using the operator's own Azure app
+//! registration, with session restore, token refresh and encrypted at-rest
+//! token storage.
 //!
 //! CONTRACT: public surface used by the app. Tokens are never logged; the
 //! store encrypts with a machine key or an optional passphrase.
@@ -9,6 +9,7 @@
 use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
+use std::net::SocketAddr;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -18,10 +19,13 @@ use std::time::Duration;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use reqwest::{Client, StatusCode};
 use ring::aead::{self, AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
+use ring::digest;
 use ring::pbkdf2;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
 
 pub type Result<T, E = AuthError> = std::result::Result<T, E>;
 
@@ -51,22 +55,87 @@ pub enum AuthError {
     AccountNotFound(String),
     #[error("Microsoft client id is not configured (set ROSTY_MS_CLIENT_ID)")]
     NoClientId,
+    #[error("saved account must sign in again")]
+    NeedsRelogin,
 }
 
-/// Which Microsoft OAuth endpoint issued an account's refresh token. Determines
-/// which token endpoint `refresh` must call.
+impl AuthError {
+    /// Human-readable, token-free message suitable for display in the UI.
+    pub fn user_message(&self) -> String {
+        match self {
+            AuthError::Request(err) => {
+                format!("Could not reach Microsoft services. Check your connection and try again. ({err})")
+            }
+            AuthError::Api { error, description } => match error.as_str() {
+                "access_denied" => "Sign-in was declined.".to_string(),
+                "invalid_grant" => {
+                    "The sign-in code is invalid or has expired. Retry to start again."
+                        .to_string()
+                }
+                "interaction_required" | "login_required" => {
+                    "This account must sign in again.".to_string()
+                }
+                "invalid_client" => {
+                    "Microsoft rejected the configured client id. Check ROSTY_MS_CLIENT_ID and the Azure app registration.".to_string()
+                }
+                _ if description.trim().is_empty() => {
+                    format!("Microsoft sign-in failed ({error}).")
+                }
+                _ => format!("Microsoft sign-in failed ({error}): {description}"),
+            },
+            AuthError::Expired => {
+                "The sign-in request expired. Retry to start again.".to_string()
+            }
+            AuthError::Declined => "Sign-in was declined.".to_string(),
+            AuthError::NoOwnership => {
+                "This Microsoft account does not own Minecraft: Java Edition.".to_string()
+            }
+            AuthError::Store(detail) => {
+                format!("Could not access the saved account store: {detail}")
+            }
+            AuthError::Io { path, source } => {
+                format!("Storage error at {path}: {source}")
+            }
+            AuthError::Json(err) => format!("Invalid response from Microsoft: {err}"),
+            AuthError::AccountNotFound(uuid) => {
+                format!("Account {uuid} was not found in the saved accounts.")
+            }
+            AuthError::NoClientId => {
+                "Microsoft sign-in is not configured. Register an Azure app, complete MCE review, and set ROSTY_MS_CLIENT_ID (see docs/development/MCE-REVIEW.md).".to_string()
+            }
+            AuthError::NeedsRelogin => {
+                "This saved account must sign in again.".to_string()
+            }
+        }
+    }
+}
+
+/// Which Microsoft OAuth endpoint issued an account's refresh token.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TokenSource {
-    /// Azure AD device-code flow (`login.microsoftonline.com`).
+    /// Azure AD (`login.microsoftonline.com`). All new logins use Azure PKCE.
     #[default]
     Azure,
-    /// Legacy live.com auth-code flow (`login.live.com`).
-    Live,
+}
+
+/// Wire shape used to read saved accounts, including legacy stores.
+#[derive(Deserialize)]
+struct AccountWire {
+    uuid: String,
+    username: String,
+    access_token: String,
+    refresh_token: String,
+    xuid: String,
+    expires_at: DateTime<Utc>,
+    #[serde(default)]
+    token_source: Option<String>,
+    #[serde(default)]
+    needs_relogin: bool,
 }
 
 /// A completed login for one Minecraft account.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize)]
 pub struct Account {
     /// Minecraft UUID (no dashes).
     pub uuid: String,
@@ -76,10 +145,35 @@ pub struct Account {
     pub refresh_token: String,
     pub xuid: String,
     pub expires_at: DateTime<Utc>,
-    /// Endpoint family that issued the refresh token (defaults to Azure for
-    /// stores written before the live.com flow existed).
+    /// Endpoint family that issued the refresh token.
     #[serde(default)]
     pub token_source: TokenSource,
+    /// Set when a legacy live.com account was migrated and must sign in again.
+    #[serde(default)]
+    pub needs_relogin: bool,
+}
+
+impl<'de> Deserialize<'de> for Account {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let wire = AccountWire::deserialize(deserializer)?;
+        let legacy_live = wire
+            .token_source
+            .as_deref()
+            .is_some_and(|source| source.eq_ignore_ascii_case("live"));
+        Ok(Account {
+            uuid: wire.uuid,
+            username: wire.username,
+            access_token: wire.access_token,
+            refresh_token: wire.refresh_token,
+            xuid: wire.xuid,
+            expires_at: wire.expires_at,
+            token_source: TokenSource::Azure,
+            needs_relogin: wire.needs_relogin || legacy_live,
+        })
+    }
 }
 
 impl fmt::Debug for Account {
@@ -92,6 +186,7 @@ impl fmt::Debug for Account {
             .field("xuid", &self.xuid)
             .field("expires_at", &self.expires_at)
             .field("token_source", &self.token_source)
+            .field("needs_relogin", &self.needs_relogin)
             .finish()
     }
 }
@@ -99,6 +194,11 @@ impl fmt::Debug for Account {
 impl Account {
     pub fn is_expired(&self) -> bool {
         Utc::now() >= self.expires_at
+    }
+
+    /// Whether the Minecraft access token is still valid for the account.
+    pub fn has_valid_minecraft_token(&self) -> bool {
+        !self.is_expired() && !self.access_token.trim().is_empty()
     }
 }
 
@@ -495,6 +595,16 @@ impl TokenStore for FileTokenStore {
     }
 
     fn save(&self, store: &AccountStore) -> Result<()> {
+        if store.accounts.is_empty() && store.active.is_none() {
+            return match fs::remove_file(&self.path) {
+                Ok(()) => Ok(()),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(source) => Err(AuthError::Io {
+                    path: self.path.display().to_string(),
+                    source,
+                }),
+            };
+        }
         let plaintext = serde_json::to_vec(store)?;
         let mut header = Vec::with_capacity(STORE_MAGIC.len() + 2 + KDF_PARAMS_LEN + SALT_LEN);
         header.extend_from_slice(STORE_MAGIC);
@@ -534,19 +644,204 @@ impl TokenStore for FileTokenStore {
 const DEVICE_CODE_SCOPE: &str = "XboxLive.signin XboxLive.offline_access";
 const DEVICE_CODE_GRANT_TYPE: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
-/// Public client id used by the legacy login.live.com flow (same as MultiMC /
-/// Prism Launcher). Not a secret; requires no Azure app registration.
-const LIVE_CLIENT_ID: &str = "00000000402b5328";
-const LIVE_REDIRECT_URI: &str = "https://login.live.com/oauth20_desktop.srf";
-const LIVE_SCOPE_ENCODED: &str = "XboxLive.signin%20offline_access";
-const LIVE_REDIRECT_URI_ENCODED: &str = "https%3A%2F%2Flogin.live.com%2Foauth20_desktop.srf";
+/// Microsoft authorization endpoint (personal Microsoft accounts).
+pub const AZURE_AUTHORIZE: &str =
+    "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize";
+/// Microsoft token endpoint (personal Microsoft accounts).
+pub const AZURE_TOKEN: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token";
+/// Delegated scope requested for PKCE sign-in and refresh.
+pub const PKCE_SCOPE: &str = "XboxLive.signin offline_access";
+/// Fixed loopback port registered as the Azure redirect URI.
+pub const LOOPBACK_PORT: u16 = 53917;
+/// Loopback redirect URI (`Web` platform in the Azure app registration).
+pub const REDIRECT_URI: &str = "http://localhost:53917/";
+const SESSION_REFRESH_TIMEOUT: Duration = Duration::from_secs(5);
+const LOOPBACK_REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long the launcher waits for the browser redirect before timing out.
+pub const LOOPBACK_CODE_TTL: Duration = Duration::from_secs(10 * 60);
+const LOOPBACK_OK_HTML: &str = "<!doctype html><meta charset=\"utf-8\"><title>Rosty sign-in</title><p>Signed in to Rosty Client. You can close this window.</p>";
+const LOOPBACK_FAIL_HTML: &str = "<!doctype html><meta charset=\"utf-8\"><title>Rosty sign-in</title><p>Sign-in failed. Return to Rosty Client.</p>";
+
+fn base64url_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    let mut i = 0;
+    while i + 3 <= input.len() {
+        let n = ((input[i] as u32) << 16) | ((input[i + 1] as u32) << 8) | input[i + 2] as u32;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push(TABLE[((n >> 6) & 63) as usize] as char);
+        out.push(TABLE[(n & 63) as usize] as char);
+        i += 3;
+    }
+    match input.len() - i {
+        1 => {
+            let n = (input[i] as u32) << 16;
+            out.push(TABLE[((n >> 18) & 63) as usize] as char);
+            out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        }
+        2 => {
+            let n = ((input[i] as u32) << 16) | ((input[i + 1] as u32) << 8);
+            out.push(TABLE[((n >> 18) & 63) as usize] as char);
+            out.push(TABLE[((n >> 12) & 63) as usize] as char);
+            out.push(TABLE[((n >> 6) & 63) as usize] as char);
+        }
+        _ => {}
+    }
+    out
+}
+
+fn pkce_code_challenge(verifier: &str) -> String {
+    let digest = digest::digest(&digest::SHA256, verifier.as_bytes());
+    base64url_encode(digest.as_ref())
+}
+
+fn generate_code_verifier() -> Result<String> {
+    let mut bytes = [0u8; 64];
+    random_bytes(&mut bytes)?;
+    Ok(base64url_encode(&bytes))
+}
+
+/// Result of starting the PKCE authorization-code flow. Keep `code_verifier`
+/// volatile in memory (never persist or log it) until the code is exchanged.
+#[derive(Clone)]
+pub struct AuthCodeStart {
+    pub authorize_url: String,
+    pub code_verifier: String,
+    pub redirect_uri: String,
+}
+
+impl fmt::Debug for AuthCodeStart {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AuthCodeStart")
+            .field("authorize_url", &self.authorize_url)
+            .field("code_verifier", &"<redacted>")
+            .field("redirect_uri", &self.redirect_uri)
+            .finish()
+    }
+}
+
+/// Phase progress of [`AuthManager::complete_auth_code_with_progress`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthPhase {
+    /// POSTing the authorization code to the token endpoint.
+    ExchangingCode,
+    /// Running the Xbox Live -> XSTS -> Minecraft chain.
+    CompletingXbox,
+}
+
+/// Tiny loopback HTTP listener that captures the OAuth redirect `?code=...`.
+pub struct LoopbackCapture {
+    listener: TcpListener,
+    addr: SocketAddr,
+}
+
+impl LoopbackCapture {
+    /// Bind the fixed redirect port on 127.0.0.1.
+    pub async fn bind() -> Result<Self> {
+        let addr = SocketAddr::from(([127, 0, 0, 1], LOOPBACK_PORT));
+        Self::bind_addr(addr).await
+    }
+
+    /// Bind a specific address (used by tests).
+    pub async fn bind_addr(addr: SocketAddr) -> Result<Self> {
+        let listener = TcpListener::bind(addr).await.map_err(|source| AuthError::Io {
+            path: format!("loopback {}", addr),
+            source,
+        })?;
+        let local = listener
+            .local_addr()
+            .map_err(|source| AuthError::Io {
+                path: format!("loopback {}", addr),
+                source,
+            })?;
+        Ok(Self {
+            listener,
+            addr: local,
+        })
+    }
+
+    pub fn local_addr(&self) -> SocketAddr {
+        self.addr
+    }
+
+    /// Wait for the browser redirect and return the authorization code.
+    /// Non-redirect requests (for example `/favicon.ico`) are ignored.
+    pub async fn wait_for_code(&self) -> Result<String> {
+        loop {
+            let (mut stream, _) = self.listener.accept().await.map_err(|source| AuthError::Io {
+                path: format!("loopback {}", self.addr),
+                source,
+            })?;
+            let mut buf = [0u8; 8192];
+            let read = tokio::time::timeout(
+                LOOPBACK_REQUEST_TIMEOUT,
+                stream.read(&mut buf),
+            )
+            .await;
+            let n = match read {
+                Ok(Ok(n)) if n > 0 => n,
+                _ => continue,
+            };
+            let request = String::from_utf8_lossy(&buf[..n]);
+            let target = request
+                .lines()
+                .next()
+                .and_then(|line| line.split_whitespace().nth(1))
+                .unwrap_or("");
+            let parsed = if target.starts_with('/') {
+                url::Url::parse(&format!("http://localhost{target}")).ok()
+            } else {
+                None
+            };
+            let Some(parsed) = parsed else {
+                write_http_response(&mut stream, "400 Bad Request", "Bad request").await;
+                continue;
+            };
+            let mut code = None;
+            let mut oauth_error = None;
+            let mut oauth_description = String::new();
+            for (key, value) in parsed.query_pairs() {
+                match key.as_ref() {
+                    "code" if !value.is_empty() => code = Some(value.into_owned()),
+                    "error" => oauth_error = Some(value.into_owned()),
+                    "error_description" => oauth_description = value.into_owned(),
+                    _ => {}
+                }
+            }
+            if let Some(code) = code {
+                write_http_response(&mut stream, "200 OK", LOOPBACK_OK_HTML).await;
+                return Ok(code);
+            }
+            if let Some(error) = oauth_error {
+                write_http_response(&mut stream, "200 OK", LOOPBACK_FAIL_HTML).await;
+                if error == "access_denied" {
+                    return Err(AuthError::Declined);
+                }
+                return Err(AuthError::Api {
+                    error,
+                    description: oauth_description,
+                });
+            }
+            write_http_response(&mut stream, "404 Not Found", "Not found").await;
+        }
+    }
+}
+
+async fn write_http_response(stream: &mut tokio::net::TcpStream, status: &str, body: &str) {
+    let response = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let _ = stream.write_all(response.as_bytes()).await;
+    let _ = stream.shutdown().await;
+}
 
 #[derive(Debug, Clone)]
 struct Endpoints {
     device_code: String,
     token: String,
-    live_authorize: String,
-    live_token: String,
     xbl: String,
     xsts: String,
     mc_login: String,
@@ -559,9 +854,7 @@ impl Default for Endpoints {
         Self {
             device_code: "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode"
                 .to_string(),
-            token: "https://login.microsoftonline.com/consumers/oauth2/v2.0/token".to_string(),
-            live_authorize: "https://login.live.com/oauth20_authorize.srf".to_string(),
-            live_token: "https://login.live.com/oauth20_token.srf".to_string(),
+            token: AZURE_TOKEN.to_string(),
             xbl: "https://user.auth.xboxlive.com/user/authenticate".to_string(),
             xsts: "https://xsts.auth.xboxlive.com/xsts/authorize".to_string(),
             mc_login: "https://api.minecraftservices.com/authentication/login_with_xbox"
@@ -685,9 +978,9 @@ fn parse_api_error(status: StatusCode, body: &str) -> AuthError {
 }
 
 impl AuthManager {
-    /// `client_id` is the Azure AD app registration (public client) the
-    /// operator owns. Pass `None` to read `ROSTY_MS_CLIENT_ID`. When absent,
-    /// the live.com auth-code flow is used and no error is raised.
+    /// `client_id` is the operator's Azure AD app registration (public
+    /// client). Pass `None` to read `ROSTY_MS_CLIENT_ID`. An empty or missing
+    /// id makes PKCE sign-in fail with [`AuthError::NoClientId`].
     pub fn new(client: Client, store: Arc<dyn TokenStore>, client_id: Option<String>) -> Self {
         let client_id = client_id
             .or_else(|| std::env::var("ROSTY_MS_CLIENT_ID").ok())
@@ -700,10 +993,14 @@ impl AuthManager {
         }
     }
 
-    /// Whether an Azure AD client id is configured for the device-code flow.
-    /// When false, callers should use the live.com auth-code flow.
-    pub fn device_code_available(&self) -> bool {
+    /// Whether the operator's Azure AD client id is configured.
+    pub fn client_id_configured(&self) -> bool {
         !self.client_id.trim().is_empty()
+    }
+
+    /// Whether an Azure AD client id is configured.
+    pub fn device_code_available(&self) -> bool {
+        self.client_id_configured()
     }
 
     fn client_id(&self) -> Result<&str> {
@@ -715,37 +1012,79 @@ impl AuthManager {
         }
     }
 
-    /// Build the live.com authorization URL for the auth-code flow. Open it in
-    /// the user's browser; after sign-in they paste the redirected URL back
-    /// into [`AuthManager::complete_auth_code`].
-    pub async fn begin_auth_code(&self) -> Result<String> {
-        Ok(format!(
-            "{}?client_id={}&response_type=code&redirect_uri={}&scope={}",
-            self.endpoints.live_authorize,
-            LIVE_CLIENT_ID,
-            LIVE_REDIRECT_URI_ENCODED,
-            LIVE_SCOPE_ENCODED,
-        ))
+    /// Start the Azure AD Authorization Code + PKCE (S256) flow. Generates a
+    /// fresh 64-byte base64url verifier and returns the authorize URL plus the
+    /// volatile verifier that must be supplied to
+    /// [`AuthManager::complete_auth_code`].
+    pub async fn begin_auth_code(&self) -> Result<AuthCodeStart> {
+        let client_id = self.client_id()?.to_string();
+        let code_verifier = generate_code_verifier()?;
+        let code_challenge = pkce_code_challenge(&code_verifier);
+        let redirect_uri = REDIRECT_URI.to_string();
+        let mut url = url::Url::parse(AZURE_AUTHORIZE).map_err(|err| {
+            AuthError::Api {
+                error: "configuration".to_string(),
+                description: format!("invalid authorize endpoint: {err}"),
+            }
+        })?;
+        url.query_pairs_mut()
+            .append_pair("client_id", &client_id)
+            .append_pair("response_type", "code")
+            .append_pair("redirect_uri", &redirect_uri)
+            .append_pair("scope", PKCE_SCOPE)
+            .append_pair("code_challenge", &code_challenge)
+            .append_pair("code_challenge_method", "S256")
+            .append_pair("response_mode", "query");
+        Ok(AuthCodeStart {
+            authorize_url: url.to_string(),
+            code_verifier,
+            redirect_uri,
+        })
     }
 
-    /// Exchange the authorization code from the redirected URL for a
-    /// Minecraft account and persist it as active.
-    pub async fn complete_auth_code(&self, code: &str) -> Result<Account> {
+    /// Exchange the authorization code + PKCE verifier for tokens, complete the
+    /// Xbox Live -> Minecraft chain, and persist the account as active.
+    pub async fn complete_auth_code(&self, code: &str, verifier: &str) -> Result<Account> {
+        self.complete_auth_code_with_progress(code, verifier, |_| {})
+            .await
+    }
+
+    /// Same as [`AuthManager::complete_auth_code`] with phase callbacks so the
+    /// UI can show token exchange vs. Xbox/Minecraft completion progress.
+    pub async fn complete_auth_code_with_progress<F>(
+        &self,
+        code: &str,
+        verifier: &str,
+        on_phase: F,
+    ) -> Result<Account>
+    where
+        F: Fn(AuthPhase) + Send + Sync,
+    {
         let code = code.trim();
+        let verifier = verifier.trim();
         if code.is_empty() {
             return Err(AuthError::Api {
                 error: "invalid_request".to_string(),
                 description: "authorization code is empty".to_string(),
             });
         }
+        if verifier.is_empty() {
+            return Err(AuthError::Api {
+                error: "invalid_request".to_string(),
+                description: "PKCE code verifier is empty".to_string(),
+            });
+        }
+        let client_id = self.client_id()?.to_string();
+        on_phase(AuthPhase::ExchangingCode);
         let response = self
             .client
-            .post(&self.endpoints.live_token)
+            .post(&self.endpoints.token)
             .form(&[
-                ("client_id", LIVE_CLIENT_ID),
+                ("client_id", client_id.as_str()),
                 ("code", code),
                 ("grant_type", "authorization_code"),
-                ("redirect_uri", LIVE_REDIRECT_URI),
+                ("redirect_uri", REDIRECT_URI),
+                ("code_verifier", verifier),
             ])
             .send()
             .await?;
@@ -761,8 +1100,9 @@ impl AuthManager {
                 description: "Microsoft token response has no access_token".to_string(),
             });
         }
+        on_phase(AuthPhase::CompletingXbox);
         let account = self
-            .complete_xbox_chain(token, None, TokenSource::Live)
+            .complete_xbox_chain(token, None, TokenSource::Azure)
             .await?;
         self.persist_account(&account, true)?;
         Ok(account)
@@ -878,43 +1218,71 @@ impl AuthManager {
         }
     }
 
-    /// Refresh an account's access token in place and persist it. Routes to
-    /// `login.live.com` for accounts obtained via the auth-code flow and to the
-    /// Azure AD token endpoint for device-code accounts.
+    /// Restore the active saved session on startup. Returns the account
+    /// immediately when its Minecraft access token is still valid; otherwise
+    /// performs a best-effort silent refresh with a short timeout. A failed or
+    /// timed-out refresh returns `None` (the user must sign in again).
+    pub async fn restore_session(&self) -> Result<Option<Account>> {
+        let store = self.store.load()?;
+        let Some(active_uuid) = store.active.as_deref() else {
+            return Ok(None);
+        };
+        let Some(account) = store
+            .accounts
+            .into_iter()
+            .find(|account| account.uuid == active_uuid)
+        else {
+            return Ok(None);
+        };
+        if account.needs_relogin {
+            return Ok(None);
+        }
+        if account.has_valid_minecraft_token() {
+            return Ok(Some(account));
+        }
+        match tokio::time::timeout(SESSION_REFRESH_TIMEOUT, self.refresh(&account)).await {
+            Ok(Ok(refreshed)) => Ok(Some(refreshed)),
+            Ok(Err(_)) => {
+                tracing::debug!("silent session refresh failed; re-login required");
+                Ok(None)
+            }
+            Err(_) => {
+                tracing::debug!("silent session refresh timed out; re-login required");
+                Ok(None)
+            }
+        }
+    }
+
+    /// Wipe all saved accounts and remove the encrypted store file.
+    pub fn logout(&self) -> Result<()> {
+        let store = AccountStore::default();
+        self.store.save(&store)
+    }
+
+    /// Refresh an account's access token, Minecraft session and persisted
+    /// record. Also re-checks Minecraft entitlements via the Xbox chain.
     pub async fn refresh(&self, account: &Account) -> Result<Account> {
-        if account.refresh_token.is_empty() {
+        if account.needs_relogin {
+            return Err(AuthError::NeedsRelogin);
+        }
+        if account.refresh_token.trim().is_empty() {
             return Err(AuthError::Api {
                 error: "invalid_request".to_string(),
                 description: "account has no refresh_token".to_string(),
             });
         }
-        let response = match account.token_source {
-            TokenSource::Live => {
-                self.client
-                    .post(&self.endpoints.live_token)
-                    .form(&[
-                        ("client_id", LIVE_CLIENT_ID),
-                        ("grant_type", "refresh_token"),
-                        ("refresh_token", account.refresh_token.as_str()),
-                        ("redirect_uri", LIVE_REDIRECT_URI),
-                    ])
-                    .send()
-                    .await?
-            }
-            TokenSource::Azure => {
-                let client_id = self.client_id()?.to_string();
-                self.client
-                    .post(&self.endpoints.token)
-                    .form(&[
-                        ("client_id", client_id.as_str()),
-                        ("grant_type", "refresh_token"),
-                        ("refresh_token", account.refresh_token.as_str()),
-                        ("scope", DEVICE_CODE_SCOPE),
-                    ])
-                    .send()
-                    .await?
-            }
-        };
+        let client_id = self.client_id()?.to_string();
+        let response = self
+            .client
+            .post(&self.endpoints.token)
+            .form(&[
+                ("client_id", client_id.as_str()),
+                ("grant_type", "refresh_token"),
+                ("refresh_token", account.refresh_token.as_str()),
+                ("scope", PKCE_SCOPE),
+            ])
+            .send()
+            .await?;
         let status = response.status();
         let body = response.text().await?;
         if !status.is_success() {
@@ -1080,6 +1448,7 @@ impl AuthManager {
             xuid,
             expires_at: Utc::now() + ChronoDuration::seconds(secs),
             token_source,
+            needs_relogin: false,
         })
     }
 
@@ -1149,6 +1518,39 @@ impl AuthManager {
 mod tests {
     use super::*;
     use chrono::TimeZone;
+    use std::collections::HashMap;
+    use std::sync::atomic::AtomicUsize;
+    use tokio::net::TcpStream;
+
+    struct FakeTokenStore {
+        store: std::sync::Mutex<AccountStore>,
+        saves: AtomicUsize,
+    }
+
+    impl FakeTokenStore {
+        fn new(store: AccountStore) -> Self {
+            Self {
+                store: std::sync::Mutex::new(store),
+                saves: AtomicUsize::new(0),
+            }
+        }
+
+        fn saves(&self) -> usize {
+            self.saves.load(Ordering::SeqCst)
+        }
+    }
+
+    impl TokenStore for FakeTokenStore {
+        fn load(&self) -> Result<AccountStore> {
+            Ok(self.store.lock().unwrap().clone())
+        }
+
+        fn save(&self, store: &AccountStore) -> Result<()> {
+            *self.store.lock().unwrap() = store.clone();
+            self.saves.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
 
     struct TempDir {
         path: PathBuf,
@@ -1181,6 +1583,7 @@ mod tests {
             xuid: "2535400000000000".to_string(),
             expires_at: Utc::now() + ChronoDuration::hours(1),
             token_source: TokenSource::Azure,
+            needs_relogin: false,
         }
     }
 
@@ -1353,6 +1756,36 @@ mod tests {
         assert!(account.is_expired());
     }
 
+    #[test]
+    fn valid_minecraft_token_requires_non_expired_non_empty() {
+        let mut account = sample_account("0123456789abcdef0123456789abcdef");
+        assert!(account.has_valid_minecraft_token());
+        account.access_token.clear();
+        assert!(!account.has_valid_minecraft_token());
+        account.access_token = "token".to_string();
+        account.expires_at = Utc::now() - ChronoDuration::seconds(1);
+        assert!(!account.has_valid_minecraft_token());
+    }
+
+    #[tokio::test]
+    async fn complete_auth_code_rejects_empty_code_or_verifier() {
+        let dir = TempDir::new("complete-validation");
+        let store = Arc::new(FileTokenStore::new(dir.path.join("accounts.enc")));
+        let manager = AuthManager::new(
+            Client::new(),
+            store,
+            Some("operator-client-id".to_string()),
+        );
+        assert!(matches!(
+            manager.complete_auth_code("", "verifier").await.unwrap_err(),
+            AuthError::Api { .. }
+        ));
+        assert!(matches!(
+            manager.complete_auth_code("code", "").await.unwrap_err(),
+            AuthError::Api { .. }
+        ));
+    }
+
     #[tokio::test]
     async fn begin_device_code_requires_client_id() {
         let dir = TempDir::new("clientid");
@@ -1362,17 +1795,180 @@ mod tests {
         assert!(matches!(err, AuthError::NoClientId));
     }
 
+    #[test]
+    fn pkce_challenge_matches_known_vector() {
+        assert_eq!(
+            pkce_code_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        );
+    }
+
+    #[test]
+    fn pkce_verifier_length_and_charset() {
+        let first = generate_code_verifier().unwrap();
+        let second = generate_code_verifier().unwrap();
+        assert_eq!(first.len(), 86, "64 random bytes base64url = 86 chars");
+        assert_ne!(first, second);
+        for verifier in [first, second] {
+            assert!(
+                verifier
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
+                "unexpected verifier charset: {verifier}"
+            );
+            assert_eq!(pkce_code_challenge(&verifier).len(), 43);
+        }
+    }
+
     #[tokio::test]
-    async fn new_without_client_id_defaults_to_live_flow() {
-        let dir = TempDir::new("live-default");
+    async fn begin_auth_code_requires_client_id() {
+        let dir = TempDir::new("pkce-clientid");
         let store = Arc::new(FileTokenStore::new(dir.path.join("accounts.enc")));
         let manager = AuthManager::new(Client::new(), store, Some(String::new()));
-        assert!(!manager.device_code_available());
-        let url = manager.begin_auth_code().await.unwrap();
-        assert_eq!(
-            url,
-            "https://login.live.com/oauth20_authorize.srf?client_id=00000000402b5328&response_type=code&redirect_uri=https%3A%2F%2Flogin.live.com%2Foauth20_desktop.srf&scope=XboxLive.signin%20offline_access"
+        assert!(!manager.client_id_configured());
+        let err = manager.begin_auth_code().await.unwrap_err();
+        assert!(matches!(err, AuthError::NoClientId));
+        assert!(err.user_message().contains("ROSTY_MS_CLIENT_ID"));
+        assert!(err.user_message().contains("MCE-REVIEW"));
+    }
+
+    #[tokio::test]
+    async fn begin_auth_code_builds_pkce_authorize_url() {
+        let dir = TempDir::new("pkce-url");
+        let store = Arc::new(FileTokenStore::new(dir.path.join("accounts.enc")));
+        let manager = AuthManager::new(
+            Client::new(),
+            store,
+            Some("operator-client-id".to_string()),
         );
+        let start = manager.begin_auth_code().await.unwrap();
+        assert_eq!(start.redirect_uri, REDIRECT_URI);
+        assert!(start.redirect_uri.starts_with("http://localhost:"));
+        assert!(start.authorize_url.starts_with(AZURE_AUTHORIZE));
+
+        let parsed = url::Url::parse(&start.authorize_url).unwrap();
+        assert_eq!(parsed.scheme(), "https");
+        assert_eq!(parsed.host_str(), Some("login.microsoftonline.com"));
+        assert_eq!(parsed.path(), "/consumers/oauth2/v2.0/authorize");
+        let params: HashMap<String, String> = parsed
+            .query_pairs()
+            .map(|(key, value)| (key.into_owned(), value.into_owned()))
+            .collect();
+        let expected_challenge = pkce_code_challenge(&start.code_verifier);
+        assert_eq!(
+            params.get("client_id").map(String::as_str),
+            Some("operator-client-id")
+        );
+        assert_eq!(
+            params.get("response_type").map(String::as_str),
+            Some("code")
+        );
+        assert_eq!(
+            params.get("redirect_uri").map(String::as_str),
+            Some(REDIRECT_URI)
+        );
+        assert_eq!(
+            params.get("scope").map(String::as_str),
+            Some("XboxLive.signin offline_access")
+        );
+        assert_eq!(
+            params.get("code_challenge").map(String::as_str),
+            Some(expected_challenge.as_str())
+        );
+        assert_eq!(
+            params.get("code_challenge_method").map(String::as_str),
+            Some("S256")
+        );
+        assert_eq!(
+            params.get("response_mode").map(String::as_str),
+            Some("query")
+        );
+        assert!(!start.authorize_url.contains(&start.code_verifier));
+        assert_eq!(LOOPBACK_PORT, 53917);
+    }
+
+    #[tokio::test]
+    async fn loopback_captures_code_and_responds() {
+        let capture = LoopbackCapture::bind_addr("127.0.0.1:0".parse().unwrap())
+            .await
+            .unwrap();
+        let addr = capture.local_addr();
+        let task = tokio::spawn(async move { capture.wait_for_code().await });
+        let mut stream = TcpStream::connect(addr).await.unwrap();
+        stream
+            .write_all(
+                b"GET /?code=M.C123%2Babc%2Fdef&state=xyz HTTP/1.1\r\nHost: localhost\r\n\r\n",
+            )
+            .await
+            .unwrap();
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).await.unwrap();
+        let text = String::from_utf8_lossy(&response);
+        assert!(text.starts_with("HTTP/1.1 200 OK"), "{text}");
+        let code = task.await.unwrap().unwrap();
+        assert_eq!(code, "M.C123+abc/def");
+    }
+
+    #[tokio::test]
+    async fn restore_session_returns_valid_token_without_refresh() {
+        let fake = Arc::new(FakeTokenStore::new(sample_store()));
+        let manager = AuthManager::new(
+            Client::new(),
+            fake.clone(),
+            Some("operator-client-id".to_string()),
+        );
+        let restored = manager.restore_session().await.unwrap().expect("restored");
+        assert_eq!(restored.uuid, "0123456789abcdef0123456789abcdef");
+        assert_eq!(restored.username, "Player");
+        assert_eq!(fake.saves(), 0);
+    }
+
+    #[tokio::test]
+    async fn restore_session_returns_none_when_expired_and_refresh_fails() {
+        let mut store = sample_store();
+        store.accounts[0].expires_at = Utc::now() - ChronoDuration::seconds(5);
+        store.accounts[0].refresh_token.clear();
+        let fake = Arc::new(FakeTokenStore::new(store));
+        let manager = AuthManager::new(
+            Client::new(),
+            fake,
+            Some("operator-client-id".to_string()),
+        );
+        assert!(manager.restore_session().await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn restore_session_skips_legacy_live_account_without_crashing() {
+        let mut store = sample_store();
+        store.accounts[0].needs_relogin = true;
+        let fake = Arc::new(FakeTokenStore::new(store));
+        let manager = AuthManager::new(
+            Client::new(),
+            fake,
+            Some("operator-client-id".to_string()),
+        );
+        assert!(manager.restore_session().await.unwrap().is_none());
+        let mut legacy = sample_account("0123456789abcdef0123456789abcdef");
+        legacy.needs_relogin = true;
+        let err = manager.refresh(&legacy).await.unwrap_err();
+        assert!(matches!(err, AuthError::NeedsRelogin));
+    }
+
+    #[test]
+    fn logout_removes_store_file() {
+        let dir = TempDir::new("logout");
+        let path = dir.path.join("accounts.enc");
+        let store = FileTokenStore::new(path.clone());
+        store.save(&sample_store()).unwrap();
+        assert!(path.exists());
+        let manager = AuthManager::new(
+            Client::new(),
+            Arc::new(FileTokenStore::new(path.clone())),
+            Some("operator-client-id".to_string()),
+        );
+        manager.logout().unwrap();
+        assert!(!path.exists());
+        assert!(store.load().unwrap().accounts.is_empty());
     }
 
     #[test]
@@ -1387,12 +1983,15 @@ mod tests {
         }"#;
         let account: Account = serde_json::from_str(raw).unwrap();
         assert_eq!(account.token_source, TokenSource::Azure);
-        let live: Account =
+        assert!(!account.needs_relogin);
+        let legacy_live: Account =
             serde_json::from_str(&raw.replace("\"xuid\"", "\"token_source\":\"live\",\"xuid\""))
                 .unwrap();
-        assert_eq!(live.token_source, TokenSource::Live);
+        assert_eq!(legacy_live.token_source, TokenSource::Azure);
+        assert!(legacy_live.needs_relogin);
         let roundtrip: Account =
-            serde_json::from_str(&serde_json::to_string(&live).unwrap()).unwrap();
-        assert_eq!(roundtrip.token_source, TokenSource::Live);
+            serde_json::from_str(&serde_json::to_string(&legacy_live).unwrap()).unwrap();
+        assert_eq!(roundtrip.token_source, TokenSource::Azure);
+        assert!(roundtrip.needs_relogin);
     }
 }
