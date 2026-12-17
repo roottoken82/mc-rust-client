@@ -69,7 +69,7 @@ impl Theme {
         let colors = &theme.colors;
         let fallback = classic_ui_theme();
         let parse = |value: &str, fallback: Color32| parse_hex_color(value).unwrap_or(fallback);
-        Self {
+        let mut resolved = Self {
             background: parse(&colors.background, fallback.background),
             sidebar: parse(&colors.sidebar, fallback.sidebar),
             card_bg: parse(&colors.card, fallback.card_bg),
@@ -85,7 +85,20 @@ impl Theme {
             success: parse(&colors.success, fallback.success),
             warning: parse(&colors.warning, fallback.warning),
             error: parse(&colors.error, fallback.error),
-        }
+        };
+        // Rendered secondary text must remain readable on every theme surface
+        // without mutating the user-specified palette tokens.
+        resolved.text_secondary = ensure_surface_contrast(
+            resolved.text_secondary,
+            &[
+                resolved.background,
+                resolved.sidebar,
+                resolved.card_bg,
+                resolved.elevated,
+            ],
+            MIN_TEXT_CONTRAST,
+        );
+        resolved
     }
 
     /// Semantic border token.
@@ -106,6 +119,16 @@ impl Theme {
     /// Primary button pressed state derived from the accent gradient.
     pub fn primary_active(&self) -> Color32 {
         mix(self.accent_start, self.accent_end, 0.34)
+    }
+
+    /// Contrast-aware text color painted on accent gradient fills.
+    pub fn accent_text(&self) -> Color32 {
+        contrast_text_on(self.accent_end, self.text, Color32::BLACK)
+    }
+
+    /// Contrast-aware text color painted on selection-colored fills.
+    pub fn selection_text(&self) -> Color32 {
+        contrast_text_on(self.selection, Color32::WHITE, Color32::BLACK)
     }
 
     /// Soft tinted fill derived from a token.
@@ -192,7 +215,7 @@ impl Theme {
                 bg_fill: self.selection,
                 weak_bg_fill: self.selection,
                 bg_stroke: Stroke::new(1.0, self.focus),
-                fg_stroke: Stroke::new(1.0, self.text),
+                fg_stroke: Stroke::new(1.0, self.selection_text()),
                 corner_radius: CornerRadius::same(8),
                 expansion: 0.0,
             },
@@ -352,10 +375,20 @@ impl Theme {
 
     /// Standard button with hover, press and disabled states.
     pub fn button(&self, ui: &mut Ui, label: &str, primary: bool, enabled: bool) -> Response {
-        let text_color = if enabled {
-            self.text
+        let text_color = if !enabled {
+            if primary {
+                contrast_text_on(
+                    mix(self.card_bg, self.accent_end, 0.35),
+                    self.text,
+                    Color32::BLACK,
+                )
+            } else {
+                self.text_secondary
+            }
+        } else if primary {
+            self.accent_text()
         } else {
-            self.text_secondary
+            self.text
         };
         let galley =
             ui.painter()
@@ -552,9 +585,13 @@ impl Theme {
             label,
             FontId::proportional(24.0),
             if enabled {
-                self.text
+                self.accent_text()
             } else {
-                self.text_secondary
+                contrast_text_on(
+                    mix(self.card_bg, self.accent_end, 0.35),
+                    self.text,
+                    Color32::BLACK,
+                )
             },
         );
         if enabled {
@@ -570,6 +607,7 @@ impl Theme {
         let (rect, response) = ui.allocate_exact_size(vec2(width, 42.0), Sense::click());
         let hovered = response.hovered();
         let painter = ui.painter();
+        let active_text = self.accent_text();
         if active {
             self.gradient_rect(painter, rect, 8.0);
         } else if hovered {
@@ -580,14 +618,16 @@ impl Theme {
                 egui::pos2(rect.left() + 2.0, rect.top() + 8.0),
                 vec2(3.0, rect.height() - 16.0),
             );
-            painter.rect_filled(bar, CornerRadius::same(2), self.text);
+            painter.rect_filled(bar, CornerRadius::same(2), active_text);
         }
         painter.text(
             egui::pos2(rect.left() + 16.0, rect.center().y),
             Align2::LEFT_CENTER,
             label,
             FontId::proportional(15.0),
-            if active || hovered {
+            if active {
+                active_text
+            } else if hovered {
                 self.text
             } else {
                 self.text_secondary
@@ -650,7 +690,9 @@ impl Theme {
             Align2::CENTER_CENTER,
             glyph,
             FontId::proportional(16.0),
-            if active || hovered {
+            if active {
+                self.accent_text()
+            } else if hovered {
                 self.text
             } else {
                 self.text_secondary
@@ -737,6 +779,99 @@ fn classic_ui_theme() -> &'static Theme {
         }
     });
     &CLASSIC
+}
+
+const MIN_TEXT_CONTRAST: f32 = 4.5;
+
+/// WCAG 2.x relative luminance of an sRGB color.
+pub fn relative_luminance(color: Color32) -> f32 {
+    fn linear(channel: u8) -> f32 {
+        let value = channel as f32 / 255.0;
+        if value <= 0.04045 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    0.2126 * linear(color.r()) + 0.7152 * linear(color.g()) + 0.0722 * linear(color.b())
+}
+
+/// WCAG 2.x contrast ratio between two colors (>= 1.0).
+pub fn contrast_ratio(a: Color32, b: Color32) -> f32 {
+    let luminance_a = relative_luminance(a);
+    let luminance_b = relative_luminance(b);
+    let (lighter, darker) = if luminance_a >= luminance_b {
+        (luminance_a, luminance_b)
+    } else {
+        (luminance_b, luminance_a)
+    };
+    (lighter + 0.05) / (darker + 0.05)
+}
+
+/// Pick whichever of `light_text` / `dark_text` has the higher WCAG contrast
+/// against `background`. Ties keep `light_text`.
+pub fn contrast_text_on(background: Color32, light_text: Color32, dark_text: Color32) -> Color32 {
+    if contrast_ratio(light_text, background) >= contrast_ratio(dark_text, background) {
+        light_text
+    } else {
+        dark_text
+    }
+}
+
+fn minimum_surface_contrast(color: Color32, surfaces: &[Color32]) -> f32 {
+    surfaces
+        .iter()
+        .map(|surface| contrast_ratio(color, *surface))
+        .fold(f32::INFINITY, f32::min)
+}
+
+fn search_contrast_color(
+    color: Color32,
+    target: Color32,
+    surfaces: &[Color32],
+    min_ratio: f32,
+) -> Option<(f32, Color32)> {
+    for step in 1..=64 {
+        let t = step as f32 / 64.0;
+        let candidate = mix(color, target, t);
+        if minimum_surface_contrast(candidate, surfaces) >= min_ratio {
+            return Some((t, candidate));
+        }
+    }
+    None
+}
+
+/// Adjust a rendered text color toward black or white until it reaches
+/// `min_ratio` on every surface, preferring the smaller adjustment. Used only
+/// at render-resolution time; stored theme tokens stay untouched.
+fn ensure_surface_contrast(color: Color32, surfaces: &[Color32], min_ratio: f32) -> Color32 {
+    if surfaces.is_empty() || minimum_surface_contrast(color, surfaces) >= min_ratio {
+        return color;
+    }
+    let darker = search_contrast_color(color, Color32::BLACK, surfaces, min_ratio);
+    let lighter = search_contrast_color(color, Color32::WHITE, surfaces, min_ratio);
+    match (darker, lighter) {
+        (Some((dark_t, dark)), Some((light_t, light))) => {
+            if dark_t <= light_t {
+                dark
+            } else {
+                light
+            }
+        }
+        (Some((_, dark)), None) => dark,
+        (None, Some((_, light))) => light,
+        (None, None) => {
+            let black = mix(color, Color32::BLACK, 1.0);
+            let white = mix(color, Color32::WHITE, 1.0);
+            if minimum_surface_contrast(black, surfaces)
+                >= minimum_surface_contrast(white, surfaces)
+            {
+                black
+            } else {
+                white
+            }
+        }
+    }
 }
 
 /// Paint a horizontal linear gradient inside a rounded rectangle.
@@ -968,6 +1103,64 @@ mod tests {
         }
         assert!(builtin("not-a-preset").is_none());
         assert_eq!(classic().id, "classic");
+    }
+
+    #[test]
+    fn contrast_text_switches_on_light_and_dark_accents() {
+        let white = Color32::WHITE;
+        let dark = parse_hex_color("#0B0B0D").unwrap();
+        assert_eq!(
+            contrast_text_on(parse_hex_color("#FF7A18").unwrap(), white, dark),
+            dark
+        );
+        assert_eq!(
+            contrast_text_on(parse_hex_color("#282A36").unwrap(), white, dark),
+            white
+        );
+        assert_eq!(
+            contrast_text_on(parse_hex_color("#EA7635").unwrap(), white, dark),
+            dark
+        );
+        assert_eq!(
+            contrast_text_on(parse_hex_color("#BB9AF7").unwrap(), white, dark),
+            dark
+        );
+        assert_eq!(
+            contrast_text_on(parse_hex_color("#111111").unwrap(), white, dark),
+            white
+        );
+        assert!(contrast_ratio(white, Color32::BLACK) > 20.9);
+        assert!((contrast_ratio(white, Color32::WHITE) - 1.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn porcelain_rendered_secondary_meets_contrast_on_all_surfaces() {
+        let porcelain = Theme::from_core(&builtin("porcelain").expect("porcelain preset"));
+        for surface in [
+            porcelain.background,
+            porcelain.sidebar,
+            porcelain.card_bg,
+            porcelain.elevated,
+        ] {
+            let ratio = contrast_ratio(porcelain.text_secondary, surface);
+            assert!(
+                ratio >= MIN_TEXT_CONTRAST,
+                "secondary contrast {ratio:.2} below {MIN_TEXT_CONTRAST} on {surface:?}"
+            );
+        }
+        // Stored token stays untouched.
+        let core = builtin("porcelain").unwrap();
+        assert_eq!(core.colors.text_secondary, "#6E6A63");
+    }
+
+    #[test]
+    fn accent_and_selection_text_are_contrast_aware() {
+        let classic = Theme::from_core(&builtin("classic").unwrap());
+        let porcelain = Theme::from_core(&builtin("porcelain").unwrap());
+        assert!(contrast_ratio(classic.accent_text(), classic.accent_end) >= 4.5);
+        assert!(contrast_ratio(porcelain.accent_text(), porcelain.accent_end) >= 4.5);
+        assert!(contrast_ratio(classic.selection_text(), classic.selection) >= 4.5);
+        assert!(contrast_ratio(porcelain.selection_text(), porcelain.selection) >= 4.5);
     }
 
     #[test]

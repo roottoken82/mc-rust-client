@@ -502,48 +502,61 @@ fn theme_preview_card(
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::same(10));
     let inner = frame.show(ui, |ui| {
-        ui.set_width(176.0);
-        ui.horizontal(|ui| {
-            ui.add_sized(
-                egui::vec2(118.0, 18.0),
-                egui::Label::new(
-                    RichText::new(&candidate.name)
-                        .size(13.0)
-                        .strong()
-                        .color(preview.text),
-                )
-                .truncate(),
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if active {
-                    ui.label(
-                        RichText::new("Active")
-                            .size(10.0)
+        let width = ui.available_width().clamp(64.0, 176.0);
+        // Fixed-height header keeps every preview card the same height.
+        ui.allocate_ui_with_layout(
+            egui::vec2(width, 18.0),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                ui.add_sized(
+                    egui::vec2((width - 64.0).max(24.0), 18.0),
+                    egui::Label::new(
+                        RichText::new(&candidate.name)
+                            .size(13.0)
                             .strong()
-                            .color(preview.accent_end),
-                    );
-                } else if candidate.is_builtin() {
-                    ui.label(
-                        RichText::new("Built-in")
-                            .size(10.0)
-                            .color(preview.text_secondary),
-                    );
-                } else {
-                    ui.label(
-                        RichText::new("Custom")
-                            .size(10.0)
-                            .color(preview.text_secondary),
-                    );
-                }
-            });
-        });
+                            .color(preview.text),
+                    )
+                    .truncate(),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if active {
+                        Frame::new()
+                            .fill(preview.selection)
+                            .corner_radius(CornerRadius::same(4))
+                            .inner_margin(Margin::symmetric(4, 1))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    RichText::new("Active")
+                                        .size(10.0)
+                                        .strong()
+                                        .color(preview.selection_text()),
+                                );
+                            });
+                    } else if candidate.is_builtin() {
+                        ui.label(
+                            RichText::new("Built-in")
+                                .size(10.0)
+                                .color(preview.text_secondary),
+                        );
+                    } else {
+                        ui.label(
+                            RichText::new("Custom")
+                                .size(10.0)
+                                .color(preview.text_secondary),
+                        );
+                    }
+                });
+            },
+        );
         ui.add_space(4.0);
+        // Reserve the accent bar height for every card so active and inactive
+        // previews stay identical in size.
+        let (bar, _) = ui.allocate_exact_size(egui::vec2(width, 3.0), Sense::hover());
         if active {
-            let (bar, _) = ui.allocate_exact_size(egui::vec2(176.0, 3.0), Sense::hover());
             preview.gradient_rect(ui.painter(), bar, 1.5);
-            ui.add_space(3.0);
         }
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(176.0, 68.0), Sense::hover());
+        ui.add_space(3.0);
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 68.0), Sense::hover());
         let painter = ui.painter();
         painter.rect_filled(rect, CornerRadius::same(6), preview.background);
         painter.rect_stroke(
@@ -565,7 +578,7 @@ fn theme_preview_card(
         painter.rect_filled(nav_rest, CornerRadius::same(2), preview.text_secondary);
         let card = egui::Rect::from_min_size(
             rect.min + egui::vec2(48.0, 8.0),
-            egui::vec2(rect.width() - 58.0, 30.0),
+            egui::vec2((rect.width() - 58.0).max(24.0), 30.0),
         );
         painter.rect_filled(card, CornerRadius::same(4), preview.card_bg);
         painter.rect_stroke(
@@ -580,11 +593,16 @@ fn theme_preview_card(
         let text_line =
             egui::Rect::from_min_size(card.min + egui::vec2(6.0, 16.0), egui::vec2(42.0, 3.0));
         painter.rect_filled(text_line, CornerRadius::same(2), preview.text_secondary);
-        let button =
-            egui::Rect::from_min_size(rect.min + egui::vec2(48.0, 44.0), egui::vec2(64.0, 14.0));
+        let button_width = (rect.width() - 112.0).clamp(24.0, 64.0);
+        let button = egui::Rect::from_min_size(
+            rect.min + egui::vec2(48.0, 44.0),
+            egui::vec2(button_width, 14.0),
+        );
         preview.gradient_rect(painter, button, 4.0);
-        let chip =
-            egui::Rect::from_min_size(rect.min + egui::vec2(118.0, 47.0), egui::vec2(18.0, 8.0));
+        let chip = egui::Rect::from_min_size(
+            egui::pos2(rect.right() - 58.0, rect.top() + 47.0),
+            egui::vec2(18.0, 8.0),
+        );
         painter.rect_filled(chip, CornerRadius::same(3), preview.elevated);
         for (index, color) in [preview.success, preview.warning, preview.error]
             .into_iter()
