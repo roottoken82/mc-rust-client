@@ -413,38 +413,16 @@ pub async fn install_mrpack(
 /// Convert an archive-relative name to a safe relative path, rejecting
 /// absolute paths, parent traversal and Windows drive/UNC prefixes.
 fn safe_relative_path(name: &str) -> Option<PathBuf> {
-    if name.is_empty() || name.contains('\0') {
-        return None;
-    }
-    let normalized = name.replace('\\', "/");
-    if normalized.starts_with('/') {
-        return None;
-    }
-    let mut out = PathBuf::new();
-    for part in normalized.split('/') {
-        if part.is_empty() || part == "." {
-            continue;
-        }
-        if part == ".." || part.contains(':') {
-            return None;
-        }
+    rosty_core::path::normalize_relative_path_checked(name, |part| {
         if part.ends_with('.') || part.ends_with(' ') {
-            return None;
+            return false;
         }
         let trimmed = part.trim_matches(|c| c == '.' || c == ' ');
         if trimmed.is_empty() || trimmed == ".." {
-            return None;
+            return false;
         }
-        if is_windows_reserved_name(part) {
-            return None;
-        }
-        out.push(part);
-    }
-    if out.as_os_str().is_empty() {
-        None
-    } else {
-        Some(out)
-    }
+        !is_windows_reserved_name(part)
+    })
 }
 
 fn is_windows_reserved_name(component: &str) -> bool {
@@ -471,10 +449,10 @@ fn write_zip_entry<R: Read>(
     rel: &Path,
     dest: &Path,
 ) -> Result<bool> {
-    if let Some(mode) = unix_mode {
-        if mode & 0o170000 == 0o120000 {
-            return Err(ModpacksError::PathTraversal(raw.to_string()));
-        }
+    if let Some(mode) = unix_mode
+        && mode & 0o170000 == 0o120000
+    {
+        return Err(ModpacksError::PathTraversal(raw.to_string()));
     }
     let out_path = dest.join(rel);
     if is_dir {

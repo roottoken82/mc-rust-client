@@ -41,17 +41,6 @@ impl LoaderKind {
         }
     }
 
-    pub fn from_str(s: &str) -> Option<Self> {
-        Some(match s {
-            crate::ids::loader::VANILLA => LoaderKind::Vanilla,
-            crate::ids::loader::FORGE => LoaderKind::Forge,
-            crate::ids::loader::NEOFORGE => LoaderKind::NeoForge,
-            crate::ids::loader::FABRIC => LoaderKind::Fabric,
-            crate::ids::loader::QUILT => LoaderKind::Quilt,
-            _ => return None,
-        })
-    }
-
     pub const ALL: &[LoaderKind] = &[
         LoaderKind::Vanilla,
         LoaderKind::Forge,
@@ -66,6 +55,21 @@ impl LoaderKind {
     }
 }
 
+impl std::str::FromStr for LoaderKind {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Ok(match s {
+            crate::ids::loader::VANILLA => LoaderKind::Vanilla,
+            crate::ids::loader::FORGE => LoaderKind::Forge,
+            crate::ids::loader::NEOFORGE => LoaderKind::NeoForge,
+            crate::ids::loader::FABRIC => LoaderKind::Fabric,
+            crate::ids::loader::QUILT => LoaderKind::Quilt,
+            _ => return Err(()),
+        })
+    }
+}
+
 /// The selected loader and, for non-vanilla, its version.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
@@ -76,22 +80,17 @@ pub struct LoaderConfig {
 }
 
 /// Where the JVM for a profile comes from.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(tag = "source", rename_all = "snake_case")]
 pub enum JavaSource {
     /// Let the launcher resolve the appropriate major version automatically
     /// (downloads a managed runtime when missing).
+    #[default]
     Auto,
     /// Use a managed runtime of a specific major version (e.g. 17, 21).
     Managed { major: u32 },
     /// Use a user-selected java executable.
     Manual { executable: String },
-}
-
-impl Default for JavaSource {
-    fn default() -> Self {
-        JavaSource::Auto
-    }
 }
 
 /// A mod referenced by a profile.
@@ -245,9 +244,9 @@ mod tests {
     #[test]
     fn loader_kind_roundtrips() {
         for kind in LoaderKind::ALL {
-            assert_eq!(LoaderKind::from_str(kind.as_str()), Some(*kind));
+            assert_eq!(kind.as_str().parse::<LoaderKind>().ok(), Some(*kind));
         }
-        assert_eq!(LoaderKind::from_str("nope"), None);
+        assert_eq!("nope".parse::<LoaderKind>().ok(), None);
     }
 
     #[test]

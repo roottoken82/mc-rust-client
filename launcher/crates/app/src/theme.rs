@@ -106,11 +106,6 @@ impl Theme {
         self.border_color
     }
 
-    /// Semantic hover surface token.
-    pub fn surface_hover(&self) -> Color32 {
-        self.hover
-    }
-
     /// Primary button hover derived from the accent gradient.
     pub fn primary_hover(&self) -> Color32 {
         mix(self.accent_start, self.accent_end, 0.22)
@@ -156,12 +151,7 @@ impl Theme {
 
     /// Muted text derived from the secondary text token.
     pub fn muted(&self) -> Color32 {
-        Color32::from_rgba_unmultiplied(
-            self.text_secondary.r(),
-            self.text_secondary.g(),
-            self.text_secondary.b(),
-            180,
-        )
+        with_alpha(self.text_secondary, 180)
     }
 
     /// Install the Rosty visual language on an egui context.
@@ -264,13 +254,6 @@ impl Theme {
             self.accent_start,
             self.accent_end,
         );
-    }
-
-    /// Subtle gradient used behind selected items.
-    pub fn selection_gradient(&self, painter: &Painter, rect: Rect, corner_radius: f32) {
-        let start = mix(self.card_bg, self.accent_start, 0.28);
-        let end = mix(self.card_bg, self.accent_end, 0.28);
-        paint_gradient_rect(painter, rect, corner_radius, start, end);
     }
 
     /// Rounded card container with 16px padding and a subtle drop shadow.

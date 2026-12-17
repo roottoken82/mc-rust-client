@@ -144,7 +144,6 @@ pub struct VersionJson {
     pub kind: String,
     pub main_class: String,
     pub java_version: Option<JavaVersion>,
-    pub assets: Option<String>,
     pub asset_index: AssetIndex,
     pub libraries: Vec<Library>,
     pub arguments: Option<Arguments>,
@@ -760,27 +759,8 @@ fn is_excluded(name: &str, excludes: &[String]) -> bool {
 /// Validate a library relative path and ensure it cannot escape the libraries dir.
 fn validate_library_path(rel: &Path) -> Result<PathBuf> {
     let raw = rel.as_os_str().to_string_lossy();
-    if raw.is_empty() || raw.contains('\0') {
-        return Err(MinecraftError::InvalidLibraryPath(raw.into_owned()));
-    }
-    let normalized = raw.replace('\\', "/");
-    if normalized.starts_with('/') || normalized.contains(':') {
-        return Err(MinecraftError::InvalidLibraryPath(raw.into_owned()));
-    }
-    let mut clean = PathBuf::new();
-    for part in normalized.split('/') {
-        if part.is_empty() || part == "." {
-            continue;
-        }
-        if part == ".." {
-            return Err(MinecraftError::InvalidLibraryPath(raw.into_owned()));
-        }
-        clean.push(part);
-    }
-    if clean.as_os_str().is_empty() {
-        return Err(MinecraftError::InvalidLibraryPath(raw.into_owned()));
-    }
-    Ok(clean)
+    rosty_core::path::normalize_relative_path(&raw)
+        .ok_or_else(|| MinecraftError::InvalidLibraryPath(raw.into_owned()))
 }
 
 fn library_join(libraries_dir: &Path, rel: &Path) -> Result<PathBuf> {

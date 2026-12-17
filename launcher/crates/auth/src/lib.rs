@@ -651,31 +651,31 @@ struct MinecraftProfile {
 }
 
 fn parse_api_error(status: StatusCode, body: &str) -> AuthError {
-    if let Ok(oauth) = serde_json::from_str::<OAuthErrorBody>(body) {
-        if !oauth.error.is_empty() {
-            return AuthError::Api {
-                error: oauth.error,
-                description: oauth.error_description,
-            };
-        }
+    if let Ok(oauth) = serde_json::from_str::<OAuthErrorBody>(body)
+        && !oauth.error.is_empty()
+    {
+        return AuthError::Api {
+            error: oauth.error,
+            description: oauth.error_description,
+        };
     }
-    if let Ok(value) = serde_json::from_str::<serde_json::Value>(body) {
-        if let Some(xerr) = value.get("XErr") {
-            let code = match xerr {
-                serde_json::Value::Number(n) => n.to_string(),
-                serde_json::Value::String(s) => s.clone(),
-                other => other.to_string(),
-            };
-            let message = value
-                .get("Message")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            return AuthError::Api {
-                error: format!("XErr {code}"),
-                description: message,
-            };
-        }
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(body)
+        && let Some(xerr) = value.get("XErr")
+    {
+        let code = match xerr {
+            serde_json::Value::Number(n) => n.to_string(),
+            serde_json::Value::String(s) => s.clone(),
+            other => other.to_string(),
+        };
+        let message = value
+            .get("Message")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        return AuthError::Api {
+            error: format!("XErr {code}"),
+            description: message,
+        };
     }
     let description: String = body.chars().take(300).collect();
     AuthError::Api {
@@ -1004,10 +1004,10 @@ impl AuthManager {
             if let Some(value) = &claim.uhs {
                 uhs = value.clone();
             }
-            if let Some(value) = &claim.xid {
-                if !value.is_empty() {
-                    xuid = value.clone();
-                }
+            if let Some(value) = &claim.xid
+                && !value.is_empty()
+            {
+                xuid = value.clone();
             }
         }
 
@@ -1262,7 +1262,7 @@ mod tests {
             !raw.windows(b"super-secret".len())
                 .any(|w| w == b"super-secret")
         );
-        assert!(PBKDF2_ITERATIONS >= 600_000);
+        const { assert!(PBKDF2_ITERATIONS >= 600_000) };
         assert_eq!(raw[STORE_MAGIC.len()], STORE_VERSION);
         assert_eq!(raw[STORE_MAGIC.len() + 1], MODE_PASSPHRASE);
         let stored_iterations = u32::from_be_bytes([
