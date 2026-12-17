@@ -1,6 +1,7 @@
 //! Application state, persisted launcher preferences, shared async state and
 //! the background command worker.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -27,6 +28,10 @@ use rosty_core::sync::Writer;
 use rosty_core::theme as core_theme;
 
 use crate::launch;
+use crate::skin_render::SkinViewerState;
+use crate::skins::{
+    SkinStore, SkinTexture, SkinVariant, decode_png, front_thumbnail, upload_skin,
+};
 use crate::theme::{Theme, import_theme_json, validate_core_theme};
 use crate::ui::anim::Animations;
 
@@ -99,6 +104,7 @@ impl Default for LauncherPrefs {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Home,
+    Skins,
     Profiles,
     Mods,
     Modpacks,
@@ -111,6 +117,7 @@ pub enum Page {
 impl Page {
     pub const ALL: &'static [(Page, &'static str)] = &[
         (Page::Home, "Home"),
+        (Page::Skins, "Skins"),
         (Page::Profiles, "Profiles"),
         (Page::Mods, "Mods"),
         (Page::Modpacks, "Modpacks"),
@@ -204,6 +211,15 @@ pub enum AuthFlowStatus {
     Canceled,
 }
 
+/// Result of an asynchronous skin upload attempt.
+#[derive(Debug, Clone)]
+pub struct SkinApplyOutcome {
+    pub skin_id: String,
+    pub account_uuid: String,
+    pub ok: bool,
+    pub error: Option<String>,
+}
+
 /// In-flight device-code flow displayed on the accounts page.
 #[derive(Debug, Clone)]
 pub struct AuthFlowState {
@@ -246,6 +262,8 @@ pub struct SharedState {
     pub accounts_error: Option<String>,
     pub launch_running: bool,
     pub profiles_dirty: bool,
+    pub skin_applying: bool,
+    pub skin_apply_outcome: Option<SkinApplyOutcome>,
 }
 
 impl SharedState {
@@ -311,6 +329,12 @@ pub enum AppCommand {
     RemoveAccount {
         uuid: String,
     },
+    ApplySkin {
+        skin_id: String,
+        variant: SkinVariant,
+        account_uuid: String,
+        png: Vec<u8>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -325,6 +349,7 @@ enum CommandKind {
     BeginDeviceCode,
     SetActiveAccount,
     RemoveAccount,
+    ApplySkin,
 }
 
 impl AppCommand {
@@ -340,8 +365,15 @@ impl AppCommand {
             AppCommand::BeginDeviceCode => CommandKind::BeginDeviceCode,
             AppCommand::SetActiveAccount { .. } => CommandKind::SetActiveAccount,
             AppCommand::RemoveAccount { .. } => CommandKind::RemoveAccount,
+            AppCommand::ApplySkin { .. } => CommandKind::ApplySkin,
         }
     }
+}
+
+/// Details of an in-flight skin upload, used to roll back the local applied
+/// marker if the request fails.
+struct PendingSkinApply {
+    previous_applied_skin_id: Option<String>,
 }
 
 /// Live backend handles shared with the command worker.
@@ -573,6 +605,19 @@ pub struct AppState {
     pub active_uuid: Option<String>,
     pub accounts_error: Option<String>,
     pub launch_running: bool,
+    pub skin_applying: bool,
+    pub skin_apply_error: Option<String>,
+    pub skin_store: SkinStore,
+    pub selected_skin: Option<String>,
+    pub skin_name_edit: String,
+    pub skin_import_path: String,
+    pub skin_import_error: Option<String>,
+    pub skin_delete_confirm: Option<String>,
+    pub skin_show_layers: bool,
+    pub skin_viewer: SkinViewerState,
+    skin_textures: HashMap<String, Arc<SkinTexture>>,
+    skin_thumbnails: HashMap<String, egui::TextureHandle>,
+    pending_skin_apply: Option<PendingSkinApply>,
 
     pub profile_create: ProfileForm,
     pub profile_edit: ProfileForm,
@@ -693,6 +738,16 @@ impl AppState {
             DataDirPref::Custom(path) => path.clone(),
             _ => String::new(),
         };
+        let skin_store = SkinStore::load(&active_paths.data_dir).unwrap_or_else(|err| {
+            tracing::warn!("skin library unavailable: {err}");
+            SkinStore::empty(&active_paths.data_dir)
+        });
+        let selected_skin = skin_store.entries().first().map(|entry| entry.id.clone());
+        let skin_name_edit = selected_skin
+            .as_deref()
+            .and_then(|id| skin_store.entry(id))
+            .map(|entry| entry.name.clone())
+            .unwrap_or_default();
         let mut app = Self {
             theme,
             backend,
@@ -752,6 +807,19 @@ impl AppState {
             active_uuid: None,
             accounts_error: None,
             launch_running: false,
+            skin_applying: false,
+            skin_apply_error: None,
+            skin_store,
+            selected_skin,
+            skin_name_edit,
+            skin_import_path: String::new(),
+            skin_import_error: None,
+            skin_delete_confirm: None,
+            skin_show_layers: true,
+            skin_viewer: SkinViewerState::default(),
+            skin_textures: HashMap::new(),
+            skin_thumbnails: HashMap::new(),
+            pending_skin_apply: None,
             home_show_snapshots: false,
             mods_query: String::new(),
             modpack_path: String::new(),
@@ -770,12 +838,13 @@ impl AppState {
 
     /// Pull async results into the egui-side state once per frame.
     pub fn poll_shared(&mut self) {
-        let (snapshot, dirty, pending_toasts) = {
+        let (snapshot, dirty, pending_toasts, skin_outcome) = {
             let mut guard = lock_shared(&self.shared);
             let snapshot = guard.clone();
             let dirty = std::mem::take(&mut guard.profiles_dirty);
             let pending_toasts = std::mem::take(&mut guard.pending_toasts);
-            (snapshot, dirty, pending_toasts)
+            let skin_outcome = guard.skin_apply_outcome.take();
+            (snapshot, dirty, pending_toasts, skin_outcome)
         };
         self.banner = snapshot.banner;
         self.status_log = snapshot.status_log;
@@ -802,6 +871,7 @@ impl AppState {
         self.active_uuid = snapshot.active_uuid;
         self.accounts_error = snapshot.accounts_error;
         self.launch_running = snapshot.launch_running;
+        self.skin_applying = snapshot.skin_applying;
 
         for notice in pending_toasts {
             self.push_toast(notice.kind, notice.title, notice.detail);
@@ -809,6 +879,9 @@ impl AppState {
 
         if dirty && let Err(err) = self.reload_profiles() {
             self.notify_error("Failed to reload profiles", err);
+        }
+        if let Some(outcome) = skin_outcome {
+            self.handle_skin_apply_outcome(outcome);
         }
         self.sync_forms();
     }
@@ -1026,6 +1099,7 @@ impl AppState {
             || auth_pending
             || self.accounts_loading
             || self.launch_running
+            || self.skin_applying
             || self
                 .download_jobs
                 .iter()
@@ -1123,6 +1197,7 @@ impl AppState {
         self.accounts.clear();
         self.active_uuid = None;
         self.accounts_error = None;
+        self.reload_skin_store();
         {
             let mut shared = lock_shared(&self.shared);
             shared.profiles_dirty = false;
@@ -1130,6 +1205,8 @@ impl AppState {
             shared.active_uuid = None;
             shared.accounts_error = None;
             shared.accounts_loading = true;
+            shared.skin_applying = false;
+            shared.skin_apply_outcome = None;
         }
         self.settings_data_dir = pref.clone();
         if let DataDirPref::Custom(path) = &pref {
@@ -1152,6 +1229,268 @@ impl AppState {
         {
             self.profile_create.game_version = latest.id.clone();
             self.profile_create.channel = Channel::Release;
+        }
+    }
+
+    fn reload_skin_store(&mut self) {
+        self.skin_store = SkinStore::load(&self.paths.data_dir).unwrap_or_else(|err| {
+            tracing::warn!("skin library unavailable: {err}");
+            SkinStore::empty(&self.paths.data_dir)
+        });
+        self.skin_textures.clear();
+        self.skin_thumbnails.clear();
+        self.skin_viewer.reset();
+        self.selected_skin = self.skin_store.entries().first().map(|entry| entry.id.clone());
+        self.skin_name_edit = self
+            .selected_skin
+            .as_deref()
+            .and_then(|id| self.skin_store.entry(id))
+            .map(|entry| entry.name.clone())
+            .unwrap_or_default();
+        self.skin_delete_confirm = None;
+        self.skin_import_error = None;
+        self.skin_apply_error = None;
+        self.pending_skin_apply = None;
+        self.skin_applying = false;
+    }
+
+    /// Select a skin for preview/apply and sync the rename buffer.
+    pub fn select_skin(&mut self, id: Option<&str>) {
+        self.selected_skin = id.map(str::to_string);
+        self.skin_delete_confirm = None;
+        self.skin_import_error = None;
+        self.skin_name_edit = self
+            .selected_skin
+            .as_deref()
+            .and_then(|skin_id| self.skin_store.entry(skin_id))
+            .map(|entry| entry.name.clone())
+            .unwrap_or_default();
+    }
+
+    /// Import a PNG skin from a path into the local library.
+    pub fn import_skin_from_path(&mut self, path: &str) -> Result<(), String> {
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            let message = "enter a path to a 64x64 or 64x32 PNG skin".to_string();
+            self.skin_import_error = Some(message.clone());
+            return Err(message);
+        }
+        match self.skin_store.import_path(Path::new(trimmed)) {
+            Ok(entry) => {
+                let id = entry.id.clone();
+                let name = entry.name.clone();
+                let _ = self.ensure_skin_texture(&id);
+                self.skin_import_path.clear();
+                self.skin_import_error = None;
+                self.select_skin(Some(&id));
+                self.notify_success("Skin imported", Some(format!("`{name}` added to the local library")));
+                Ok(())
+            }
+            Err(err) => {
+                self.skin_import_error = Some(err.clone());
+                Err(err)
+            }
+        }
+    }
+
+    pub fn rename_selected_skin(&mut self) -> Result<(), String> {
+        let Some(id) = self.selected_skin.clone() else {
+            return Err("select a skin first".to_string());
+        };
+        let name = self.skin_name_edit.clone();
+        self.skin_store.rename(&id, &name)?;
+        self.skin_name_edit = name.trim().to_string();
+        Ok(())
+    }
+
+    pub fn set_selected_skin_variant(&mut self, variant: SkinVariant) -> Result<(), String> {
+        let Some(id) = self.selected_skin.clone() else {
+            return Err("select a skin first".to_string());
+        };
+        self.skin_store.set_variant(&id, variant)
+    }
+
+    pub fn toggle_skin_favorite(&mut self, id: &str) -> Result<(), String> {
+        self.skin_store.toggle_favorite(id).map(|_| ())
+    }
+
+    pub fn delete_skin(&mut self, id: &str) -> Result<(), String> {
+        self.skin_store.remove(id)?;
+        self.skin_textures.remove(id);
+        let prefix = format!("{id}:");
+        self.skin_thumbnails
+            .retain(|key, _| !key.starts_with(&prefix));
+        if self.selected_skin.as_deref() == Some(id) {
+            self.selected_skin = self.skin_store.entries().first().map(|entry| entry.id.clone());
+            self.skin_name_edit = self
+                .selected_skin
+                .as_deref()
+                .and_then(|skin_id| self.skin_store.entry(skin_id))
+                .map(|entry| entry.name.clone())
+                .unwrap_or_default();
+        }
+        self.skin_delete_confirm = None;
+        Ok(())
+    }
+
+    fn ensure_skin_texture(&mut self, id: &str) -> Result<Arc<SkinTexture>, String> {
+        if let Some(texture) = self.skin_textures.get(id) {
+            return Ok(Arc::clone(texture));
+        }
+        let bytes = self.skin_store.png_bytes(id)?;
+        let texture = Arc::new(decode_png(&bytes)?);
+        self.skin_textures.insert(id.to_string(), Arc::clone(&texture));
+        Ok(texture)
+    }
+
+    /// Decoded skin texture, cached by skin id.
+    pub fn skin_texture(&mut self, id: &str) -> Option<Arc<SkinTexture>> {
+        match self.ensure_skin_texture(id) {
+            Ok(texture) => Some(texture),
+            Err(err) => {
+                tracing::warn!("decode skin `{id}`: {err}");
+                None
+            }
+        }
+    }
+
+    /// Cached 2D front thumbnail texture for a library entry.
+    pub fn skin_thumbnail(
+        &mut self,
+        ctx: &egui::Context,
+        id: &str,
+    ) -> Option<egui::TextureHandle> {
+        let entry = self.skin_store.entry(id)?.clone();
+        let key = format!("{}:{}", entry.id, entry.variant.api_value());
+        if let Some(handle) = self.skin_thumbnails.get(&key) {
+            return Some(handle.clone());
+        }
+        let texture = self.skin_texture(id)?;
+        let image = front_thumbnail(&texture, entry.variant);
+        let handle = ctx.load_texture(
+            format!("skin_thumb_{key}"),
+            image,
+            egui::TextureOptions::LINEAR,
+        );
+        self.skin_thumbnails.insert(key, handle.clone());
+        Some(handle)
+    }
+
+    /// Skin shown on the home page: selected if present, otherwise the active
+    /// account's applied skin, then favorites, then any library skin.
+    pub fn home_preview_skin_id(&self) -> Option<String> {
+        if let Some(id) = &self.selected_skin
+            && self.skin_store.entry(id).is_some()
+        {
+            return Some(id.clone());
+        }
+        if let Some(account) = &self.active_uuid
+            && let Some(entry) = self.skin_store.applied_for(account)
+        {
+            return Some(entry.id.clone());
+        }
+        if let Some(entry) = self.skin_store.entries().iter().find(|entry| entry.favorite) {
+            return Some(entry.id.clone());
+        }
+        self.skin_store.entries().first().map(|entry| entry.id.clone())
+    }
+
+    /// Validate local prerequisites and queue an upload of the selected skin.
+    pub fn request_apply_skin(&mut self) -> Result<(), String> {
+        if self.skin_applying {
+            return Err("a skin upload is already in progress".to_string());
+        }
+        let skin_id = self
+            .selected_skin
+            .clone()
+            .ok_or_else(|| "select a skin to apply".to_string())?;
+        let entry = self
+            .skin_store
+            .entry(&skin_id)
+            .cloned()
+            .ok_or_else(|| "selected skin is not in the library".to_string())?;
+        let account_uuid = self.active_uuid.clone().ok_or_else(|| {
+            "No signed-in Minecraft account. Sign in on the Accounts page first.".to_string()
+        })?;
+        let account = self
+            .accounts
+            .iter()
+            .find(|account| account.uuid == account_uuid)
+            .ok_or_else(|| "Active account details are not loaded; refresh Accounts.".to_string())?;
+        if account.access_token.trim().is_empty() {
+            return Err(
+                "The signed-in account has no Minecraft access token; sign in again."
+                    .to_string(),
+            );
+        }
+        let png = self.skin_store.png_bytes(&skin_id)?;
+        let previous_applied_skin_id = self
+            .skin_store
+            .applied_for(&account_uuid)
+            .map(|entry| entry.id.clone());
+        self.pending_skin_apply = Some(PendingSkinApply {
+            previous_applied_skin_id,
+        });
+        self.skin_apply_error = None;
+        self.skin_applying = true;
+        {
+            let mut shared = lock_shared(&self.shared);
+            shared.skin_applying = true;
+            shared.skin_apply_outcome = None;
+        }
+        if !self.send(AppCommand::ApplySkin {
+            skin_id,
+            variant: entry.variant,
+            account_uuid,
+            png,
+        }) {
+            self.skin_applying = false;
+            self.pending_skin_apply = None;
+            lock_shared(&self.shared).skin_applying = false;
+            return Err("background worker unavailable".to_string());
+        }
+        Ok(())
+    }
+
+    fn handle_skin_apply_outcome(&mut self, outcome: SkinApplyOutcome) {
+        self.skin_applying = false;
+        let pending = self.pending_skin_apply.take();
+        if outcome.ok {
+            let skin_name = self
+                .skin_store
+                .entry(&outcome.skin_id)
+                .map(|entry| entry.name.clone())
+                .unwrap_or_else(|| outcome.skin_id.clone());
+            match self
+                .skin_store
+                .mark_applied(&outcome.skin_id, &outcome.account_uuid)
+            {
+                Ok(()) => {
+                    self.skin_apply_error = None;
+                    self.notify_success(
+                        "Skin applied",
+                        Some(format!("`{skin_name}` is now applied to the account")),
+                    );
+                }
+                Err(err) => {
+                    self.notify_error("Skin applied but library update failed", err);
+                }
+            }
+        } else {
+            let error = outcome
+                .error
+                .unwrap_or_else(|| "unknown skin upload error".to_string());
+            let previous = pending
+                .as_ref()
+                .and_then(|pending| pending.previous_applied_skin_id.as_deref());
+            if let Err(err) = self
+                .skin_store
+                .restore_applied(&outcome.account_uuid, previous)
+            {
+                tracing::warn!("restore skin applied marker failed: {err}");
+            }
+            self.skin_apply_error = Some(error.clone());
+            self.notify_error("Skin apply failed", error);
         }
     }
 
@@ -2114,7 +2453,80 @@ async fn run_command(
             ctx.request_repaint();
             Ok(())
         }
+        AppCommand::ApplySkin {
+            skin_id,
+            variant,
+            account_uuid,
+            png,
+        } => {
+            {
+                let mut state = lock_shared(&shared);
+                state.skin_applying = true;
+                state.skin_apply_outcome = None;
+            }
+            ctx.request_repaint();
+            let result = apply_skin_upload(&handle, &account_uuid, variant, &png).await;
+            let (ok, error) = match result {
+                Ok(()) => (true, None),
+                Err(err) => (false, Some(err)),
+            };
+            {
+                let mut state = lock_shared(&shared);
+                state.skin_applying = false;
+                state.skin_apply_outcome = Some(SkinApplyOutcome {
+                    skin_id,
+                    account_uuid,
+                    ok,
+                    error,
+                });
+            }
+            ctx.request_repaint();
+            Ok(())
+        }
     }
+}
+
+async fn apply_skin_upload(
+    handle: &BackendHandle,
+    expected_uuid: &str,
+    variant: SkinVariant,
+    png: &[u8],
+) -> Result<(), String> {
+    let store = handle
+        .token_store
+        .load()
+        .map_err(|e| format!("load account store: {e}"))?;
+    let active_uuid = store.active.as_deref().ok_or_else(|| {
+        "No signed-in Minecraft account. Sign in on the Accounts page first.".to_string()
+    })?;
+    let account = store
+        .accounts
+        .iter()
+        .find(|account| account.uuid == active_uuid)
+        .cloned()
+        .ok_or_else(|| "Active account not found in token store; refresh Accounts.".to_string())?;
+    if account.uuid != expected_uuid {
+        return Err("active account changed while applying the skin; retry".to_string());
+    }
+    let account = if account.is_expired() {
+        handle.auth.refresh(&account).await.map_err(|e| {
+            format!("Minecraft session expired and could not be refreshed: {e}")
+        })?
+    } else {
+        account
+    };
+    if account.access_token.trim().is_empty() {
+        return Err(
+            "The signed-in account has no Minecraft access token; sign in again.".to_string(),
+        );
+    }
+    upload_skin(
+        handle.downloader.client(),
+        &account.access_token,
+        variant,
+        png,
+    )
+    .await
 }
 
 fn persist_account(
@@ -2262,6 +2674,11 @@ fn report_command_error(kind: CommandKind, err: &str, shared: &Arc<Mutex<SharedS
         }
         CommandKind::SetActiveAccount | CommandKind::RemoveAccount => {
             state.accounts_error = Some(err.to_string());
+        }
+        CommandKind::ApplySkin => {
+            state.skin_applying = false;
+            state.set_banner(BannerKind::Failed, "Skin apply failed", Some(err.to_string()));
+            state.push_status(BannerKind::Failed, format!("Skin apply failed: {err}"));
         }
     }
 }

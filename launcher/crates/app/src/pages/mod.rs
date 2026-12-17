@@ -8,6 +8,7 @@ pub mod modpacks;
 pub mod mods;
 pub mod profiles;
 pub mod settings;
+pub mod skins;
 
 use egui::{Align, Layout, RichText, Ui};
 
@@ -19,6 +20,7 @@ use crate::ui::anim;
 fn page_glyph(page: Page) -> &'static str {
     match page {
         Page::Home => "Ho",
+        Page::Skins => "Sk",
         Page::Profiles => "Pr",
         Page::Mods => "Mo",
         Page::Modpacks => "Mp",
@@ -226,6 +228,7 @@ fn page_body(ui: &mut Ui, state: &mut AppState, progress: f32) {
             .animated(animate_scroll)
             .show(ui, |ui| match state.active_page {
                 Page::Home => home::show(ui, state),
+                Page::Skins => skins::show(ui, state),
                 Page::Profiles => profiles::show(ui, state),
                 Page::Mods => mods::show(ui, state),
                 Page::Modpacks => modpacks::show(ui, state),
