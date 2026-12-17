@@ -1,6 +1,6 @@
 //! Logs page: tail of the latest launch log with auto-refresh.
 
-use egui::{Align, Layout, RichText, ScrollArea, Ui};
+use egui::{RichText, ScrollArea, Ui};
 
 use crate::pages::{error_line, muted, page_header};
 use crate::state::AppState;
@@ -20,7 +20,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
 
     let log_path = state.paths.logs_dir.join("latest.log");
     theme.card().show(ui, |ui| {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.vertical(|ui| {
                 ui.label(
                     RichText::new("latest.log")
@@ -30,7 +30,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                 );
                 muted(ui, &theme, &log_path.display().to_string());
             });
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.horizontal_wrapped(|ui| {
                 if theme.button(ui, "Refresh", false, true).clicked() {
                     state.refresh_logs(true);
                 }

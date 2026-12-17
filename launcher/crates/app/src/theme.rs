@@ -6,15 +6,17 @@
 use std::f32::consts::PI;
 use std::sync::LazyLock;
 
+use egui::epaint::RectShape;
 use egui::style::{Selection, WidgetVisuals, Widgets};
 use egui::{
-    Align2, Color32, Context, CornerRadius, CursorIcon, FontId, Frame, Margin, Mesh, Painter, Rect,
-    Response, RichText, Sense, Stroke, StrokeKind, TextStyle, Ui, Visuals, vec2,
+    Align2, Color32, Context, CornerRadius, CursorIcon, FontId, Frame, InnerResponse, Margin, Mesh,
+    Painter, Rect, Response, RichText, Sense, Shadow, Stroke, StrokeKind, TextStyle, Ui, Visuals,
+    vec2,
 };
 use serde::{Deserialize, Serialize};
-use rosty_core::theme::{
-    self as core_theme, THEME_FORMAT, THEME_VERSION, Theme as CoreTheme,
-};
+use rosty_core::theme::{self as core_theme, THEME_FORMAT, THEME_VERSION, Theme as CoreTheme};
+
+use crate::ui::anim;
 
 /// Resolved launcher theme. Every field is one of the shared semantic tokens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,6 +111,24 @@ impl Theme {
     /// Soft tinted fill derived from a token.
     pub fn soft(&self, color: Color32, amount: f32) -> Color32 {
         mix(self.card_bg, color, amount)
+    }
+
+    /// Drop-shadow color derived from the background and text tokens. Dark
+    /// themes use the background token itself; light themes shade toward text.
+    pub fn shadow_color(&self) -> Color32 {
+        let luminance = 0.299 * self.background.r() as f32
+            + 0.587 * self.background.g() as f32
+            + 0.114 * self.background.b() as f32;
+        if luminance >= 128.0 {
+            with_alpha(mix(self.background, self.text, 0.35), 110)
+        } else {
+            with_alpha(self.background, 200)
+        }
+    }
+
+    /// Modal backdrop tint derived from theme tokens.
+    pub fn backdrop_color(&self) -> Color32 {
+        with_alpha(mix(self.background, self.text, 0.25), 150)
     }
 
     /// Muted text derived from the secondary text token.
@@ -230,13 +250,56 @@ impl Theme {
         paint_gradient_rect(painter, rect, corner_radius, start, end);
     }
 
-    /// Rounded card container with 16px padding.
+    /// Rounded card container with 16px padding and a subtle drop shadow.
     pub fn card(&self) -> Frame {
         Frame::new()
             .fill(self.card_bg)
             .stroke(Stroke::new(1.0, self.border_color))
             .corner_radius(CornerRadius::same(12))
             .inner_margin(Margin::same(16))
+            .shadow(Shadow {
+                offset: [0, 3],
+                blur: 12,
+                spread: 0,
+                color: self.shadow_color(),
+            })
+    }
+
+    /// Card container that scales up subtly while the pointer is over it.
+    pub fn hover_card<R>(
+        &self,
+        ui: &mut Ui,
+        add_contents: impl FnOnce(&mut Ui) -> R,
+    ) -> InnerResponse<R> {
+        let ctx = ui.ctx().clone();
+        let layer_id = ui.layer_id();
+        let start = anim::layer_start(&ctx, layer_id);
+        let inner = self.card().show(ui, add_contents);
+        let end = anim::layer_end(&ctx, layer_id);
+        let hovered = ui.rect_contains_pointer(inner.response.rect);
+        let scale = anim::hover_scale(
+            &ctx,
+            inner.response.id.with("card_hover_scale"),
+            hovered,
+            0.02,
+        );
+        anim::scale_shapes(&ctx, layer_id, start, end, inner.response.rect, scale);
+        inner
+    }
+
+    /// Modal dialog frame with card styling and a stronger shadow.
+    pub fn modal_frame(&self) -> Frame {
+        Frame::new()
+            .fill(self.card_bg)
+            .stroke(Stroke::new(1.0, mix(self.border_color, self.focus, 0.35)))
+            .corner_radius(CornerRadius::same(14))
+            .inner_margin(Margin::same(18))
+            .shadow(Shadow {
+                offset: [0, 8],
+                blur: 24,
+                spread: 0,
+                color: self.shadow_color(),
+            })
     }
 
     /// Sidebar panel container.
@@ -263,14 +326,14 @@ impl Theme {
 
     /// Draw a muted section heading.
     pub fn section_heading(&self, ui: &mut Ui, text: &str) {
-        ui.label(RichText::new(text).size(20.0).strong().color(self.text));
+        ui.add(egui::Label::new(RichText::new(text).size(20.0).strong().color(self.text)).wrap());
     }
 
-    /// Draw a small label/value pair on one horizontal line.
+    /// Draw a small label/value pair, wrapping on narrow widths.
     pub fn field_row(&self, ui: &mut Ui, label: &str, value: &str) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(label).color(self.text_secondary));
-            ui.label(RichText::new(value).color(self.text));
+            ui.add(egui::Label::new(RichText::new(value).color(self.text)).wrap());
         });
     }
 
@@ -294,9 +357,9 @@ impl Theme {
         } else {
             self.text_secondary
         };
-        let galley = ui
-            .painter()
-            .layout_no_wrap(label.to_owned(), FontId::proportional(14.0), text_color);
+        let galley =
+            ui.painter()
+                .layout_no_wrap(label.to_owned(), FontId::proportional(14.0), text_color);
         let desired = vec2(
             (galley.size().x + 28.0).max(88.0),
             (galley.size().y + 16.0).max(34.0),
@@ -309,7 +372,15 @@ impl Theme {
         let (rect, response) = ui.allocate_exact_size(desired, sense);
         let hovered = enabled && response.hovered();
         let down = enabled && response.is_pointer_button_down_on();
-        let border = if hovered {
+        let focused = enabled && response.has_focus();
+        let ctx = ui.ctx().clone();
+        let scale = if primary && enabled {
+            anim::hover_scale(&ctx, response.id.with("hover_scale"), hovered, 0.03)
+        } else {
+            1.0
+        };
+        let draw_rect = Rect::from_center_size(rect.center(), rect.size() * scale);
+        let border = if hovered || focused {
             self.focus
         } else if primary {
             self.accent_start
@@ -317,6 +388,23 @@ impl Theme {
             self.border_color
         };
         let painter = ui.painter();
+        if primary && enabled {
+            let glow = anim::animate_bool(
+                &ctx,
+                response.id.with("glow"),
+                hovered || focused,
+                anim::HOVER_TIME,
+            );
+            if glow > 0.01 {
+                let shape = RectShape::filled(
+                    draw_rect.expand(3.0),
+                    CornerRadius::same(10),
+                    with_alpha(self.accent_end, (90.0 * glow) as u8),
+                )
+                .with_blur_width(12.0);
+                painter.add(egui::Shape::Rect(shape));
+            }
+        }
         if primary {
             let (start, end) = if !enabled {
                 (
@@ -330,7 +418,14 @@ impl Theme {
             } else {
                 (self.accent_start, self.accent_end)
             };
-            paint_gradient_rect(painter, rect, 8.0, start, end);
+            paint_gradient_rect_phase(
+                painter,
+                draw_rect,
+                8.0,
+                start,
+                end,
+                anim::gradient_phase(&ctx),
+            );
         } else {
             let bg = if !enabled {
                 self.card_bg
@@ -341,24 +436,24 @@ impl Theme {
             } else {
                 self.card_bg
             };
-            painter.rect_filled(rect, CornerRadius::same(8), bg);
+            painter.rect_filled(draw_rect, CornerRadius::same(8), bg);
         }
         painter.rect_stroke(
-            rect,
+            draw_rect,
             CornerRadius::same(8),
             Stroke::new(1.0, border),
             StrokeKind::Inside,
         );
-        if enabled && response.has_focus() {
+        if focused {
             painter.rect_stroke(
-                rect,
-                CornerRadius::same(8),
-                Stroke::new(1.5, self.focus),
+                draw_rect.expand(2.0),
+                CornerRadius::same(10),
+                Stroke::new(2.0, self.focus),
                 StrokeKind::Inside,
             );
         }
         painter.text(
-            rect.center(),
+            draw_rect.center(),
             Align2::CENTER_CENTER,
             label,
             FontId::proportional(14.0),
@@ -373,7 +468,7 @@ impl Theme {
 
     /// Large primary Play button used on the home page (accent gradient fill).
     pub fn play_button(&self, ui: &mut Ui, label: &str, enabled: bool) -> Response {
-        let width = ui.available_width().clamp(260.0, 460.0);
+        let width = ui.available_width().clamp(180.0, 460.0);
         let (rect, response) = ui.allocate_exact_size(
             vec2(width, 64.0),
             if enabled {
@@ -384,6 +479,34 @@ impl Theme {
         );
         let hovered = enabled && response.hovered();
         let down = enabled && response.is_pointer_button_down_on();
+        let focused = enabled && response.has_focus();
+        let ctx = ui.ctx().clone();
+        let scale = if enabled {
+            anim::hover_scale(&ctx, response.id.with("hover_scale"), hovered, 0.03)
+        } else {
+            1.0
+        };
+        let draw_rect = Rect::from_center_size(rect.center(), rect.size() * scale);
+        let glow = if enabled {
+            anim::animate_bool(
+                &ctx,
+                response.id.with("glow"),
+                hovered || focused,
+                anim::HOVER_TIME,
+            )
+        } else {
+            0.0
+        };
+        let painter = ui.painter();
+        if glow > 0.01 {
+            let shape = RectShape::filled(
+                draw_rect.expand(4.0),
+                CornerRadius::same(14),
+                with_alpha(self.accent_end, (110.0 * glow) as u8),
+            )
+            .with_blur_width(16.0);
+            painter.add(egui::Shape::Rect(shape));
+        }
         let (start, end) = if !enabled {
             (
                 mix(self.card_bg, self.accent_start, 0.35),
@@ -396,29 +519,43 @@ impl Theme {
         } else {
             (self.accent_start, self.accent_end)
         };
-        let border = if hovered { self.focus } else { self.accent_start };
-        let painter = ui.painter();
-        paint_gradient_rect(painter, rect, 12.0, start, end);
+        let border = if hovered || focused {
+            self.focus
+        } else {
+            self.accent_start
+        };
+        paint_gradient_rect_phase(
+            painter,
+            draw_rect,
+            12.0,
+            start,
+            end,
+            anim::gradient_phase(&ctx),
+        );
         painter.rect_stroke(
-            rect,
+            draw_rect,
             CornerRadius::same(12),
-            Stroke::new(if hovered { 2.0 } else { 1.0 }, border),
+            Stroke::new(if hovered || focused { 2.0 } else { 1.0 }, border),
             StrokeKind::Inside,
         );
-        if enabled && response.has_focus() {
+        if focused {
             painter.rect_stroke(
-                rect,
-                CornerRadius::same(12),
-                Stroke::new(1.5, self.focus),
+                draw_rect.expand(2.0),
+                CornerRadius::same(14),
+                Stroke::new(2.0, self.focus),
                 StrokeKind::Inside,
             );
         }
         painter.text(
-            rect.center(),
+            draw_rect.center(),
             Align2::CENTER_CENTER,
             label,
             FontId::proportional(24.0),
-            if enabled { self.text } else { self.text_secondary },
+            if enabled {
+                self.text
+            } else {
+                self.text_secondary
+            },
         );
         if enabled {
             response.on_hover_cursor(CursorIcon::PointingHand)
@@ -429,7 +566,7 @@ impl Theme {
 
     /// Sidebar navigation item with active gradient and hover states.
     pub fn nav_item(&self, ui: &mut Ui, label: &str, active: bool) -> Response {
-        let width = ui.available_width().max(120.0);
+        let width = ui.available_width().max(40.0);
         let (rect, response) = ui.allocate_exact_size(vec2(width, 42.0), Sense::click());
         let hovered = response.hovered();
         let painter = ui.painter();
@@ -458,19 +595,85 @@ impl Theme {
         );
         if response.has_focus() {
             painter.rect_stroke(
-                rect,
-                CornerRadius::same(8),
-                Stroke::new(1.5, self.focus),
+                rect.expand(2.0),
+                CornerRadius::same(10),
+                Stroke::new(2.0, self.focus),
                 StrokeKind::Inside,
             );
         }
         response.on_hover_cursor(CursorIcon::PointingHand)
     }
 
-    /// Progress bar with an accent gradient fill.
+    /// Square icon button used by the sidebar toggle and compact navigation.
+    pub fn icon_button(&self, ui: &mut Ui, glyph: &str, tooltip: &str, active: bool) -> Response {
+        let (rect, response) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::click());
+        let hovered = response.hovered();
+        let focused = response.has_focus();
+        let ctx = ui.ctx().clone();
+        let painter = ui.painter();
+        if active {
+            let phase = anim::gradient_phase(&ctx);
+            paint_gradient_rect_phase(
+                painter,
+                rect,
+                10.0,
+                self.accent_start,
+                self.accent_end,
+                phase,
+            );
+        } else if hovered {
+            painter.rect_filled(rect, CornerRadius::same(10), self.hover);
+        }
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(10),
+            Stroke::new(
+                1.0,
+                if focused || hovered {
+                    self.focus
+                } else {
+                    self.border_color
+                },
+            ),
+            StrokeKind::Inside,
+        );
+        if focused {
+            painter.rect_stroke(
+                rect.expand(2.0),
+                CornerRadius::same(12),
+                Stroke::new(2.0, self.focus),
+                StrokeKind::Inside,
+            );
+        }
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            glyph,
+            FontId::proportional(16.0),
+            if active || hovered {
+                self.text
+            } else {
+                self.text_secondary
+            },
+        );
+        response
+            .on_hover_text(tooltip.to_owned())
+            .on_hover_cursor(CursorIcon::PointingHand)
+    }
+
+    /// Progress bar with an animated accent gradient fill and smooth updates.
     pub fn progress_bar(&self, ui: &mut Ui, fraction: f32, text: &str) -> Response {
         let width = ui.available_width();
         let (rect, response) = ui.allocate_exact_size(vec2(width, 22.0), Sense::hover());
+        let ctx = ui.ctx().clone();
+        let target = fraction.clamp(0.0, 1.0);
+        let fraction = anim::animate_value(
+            &ctx,
+            response.id.with("progress_fraction"),
+            target,
+            anim::PROGRESS_TIME,
+        )
+        .clamp(0.0, 1.0);
         let painter = ui.painter();
         painter.rect_filled(rect, CornerRadius::same(6), self.elevated);
         painter.rect_stroke(
@@ -479,12 +682,18 @@ impl Theme {
             Stroke::new(1.0, self.border_color),
             StrokeKind::Inside,
         );
-        let fraction = fraction.clamp(0.0, 1.0);
         if fraction > 0.0 {
             let inner = rect.shrink(2.0);
             let fill_width = (inner.width() * fraction).max(2.0);
             let fill_rect = Rect::from_min_size(inner.min, vec2(fill_width, inner.height()));
-            self.gradient_rect(painter, fill_rect, 4.0);
+            paint_gradient_rect_phase(
+                painter,
+                fill_rect,
+                4.0,
+                self.accent_start,
+                self.accent_end,
+                anim::gradient_phase(&ctx),
+            );
         }
         painter.text(
             rect.center(),
@@ -538,6 +747,18 @@ pub fn paint_gradient_rect(
     start: Color32,
     end: Color32,
 ) {
+    paint_gradient_rect_phase(painter, rect, corner_radius, start, end, 0.0);
+}
+
+/// Paint a horizontal gradient whose color stops drift subtly with `phase`.
+pub fn paint_gradient_rect_phase(
+    painter: &Painter,
+    rect: Rect,
+    corner_radius: f32,
+    start: Color32,
+    end: Color32,
+    phase: f32,
+) {
     if rect.width() <= 0.0 || rect.height() <= 0.0 {
         return;
     }
@@ -545,9 +766,15 @@ pub fn paint_gradient_rect(
         .max(0.0)
         .min(rect.width() * 0.5)
         .min(rect.height() * 0.5);
+    let shift = 0.12 * (phase * std::f32::consts::TAU).sin();
     let color_at = |x: f32| {
         let t = ((x - rect.left()) / rect.width()).clamp(0.0, 1.0);
-        mix(start, end, t)
+        let base = mix(start, end, t);
+        if shift >= 0.0 {
+            mix(base, end, shift)
+        } else {
+            mix(base, start, -shift)
+        }
     };
     let mut mesh = Mesh::default();
     let center = rect.center();
@@ -564,26 +791,10 @@ pub fn paint_gradient_rect(
     } else {
         const SEGMENTS: usize = 5;
         let corners = [
-            (
-                rect.left_top() + vec2(radius, radius),
-                PI,
-                1.5 * PI,
-            ),
-            (
-                rect.right_top() + vec2(-radius, radius),
-                1.5 * PI,
-                2.0 * PI,
-            ),
-            (
-                rect.right_bottom() + vec2(-radius, -radius),
-                0.0,
-                0.5 * PI,
-            ),
-            (
-                rect.left_bottom() + vec2(radius, -radius),
-                0.5 * PI,
-                PI,
-            ),
+            (rect.left_top() + vec2(radius, radius), PI, 1.5 * PI),
+            (rect.right_top() + vec2(-radius, radius), 1.5 * PI, 2.0 * PI),
+            (rect.right_bottom() + vec2(-radius, -radius), 0.0, 0.5 * PI),
+            (rect.left_bottom() + vec2(radius, -radius), 0.5 * PI, PI),
         ];
         for (center, from, to) in corners {
             for step in 0..=SEGMENTS {
@@ -601,6 +812,11 @@ pub fn paint_gradient_rect(
         mesh.add_triangle(0, a, b);
     }
     painter.add(egui::Shape::mesh(mesh));
+}
+
+/// Add an alpha channel to a theme color.
+pub fn with_alpha(color: Color32, alpha: u8) -> Color32 {
+    Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
 }
 
 /// Linearly blend two palette colors.

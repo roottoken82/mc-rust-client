@@ -1,4 +1,4 @@
-use app::{RostyApp, state::AppState};
+use app::{RostyApp, state::AppState, window_state};
 use eframe::egui;
 use tracing_subscriber::EnvFilter;
 
@@ -13,11 +13,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .enable_all()
         .build()?;
 
+    let saved = window_state::load();
+    let mut viewport = egui::ViewportBuilder::default().with_app_id("rosty-client");
+    match &saved {
+        Some(state) => {
+            viewport = viewport.with_inner_size([state.width, state.height]);
+            if let (Some(x), Some(y)) = (state.x, state.y) {
+                viewport = viewport.with_position(egui::pos2(x, y));
+            }
+            if state.maximized {
+                viewport = viewport.with_maximized(true);
+            }
+        }
+        None => {
+            viewport = viewport.with_inner_size([1180.0, 760.0]);
+        }
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1180.0, 760.0])
-            .with_min_inner_size([900.0, 600.0]),
-        centered: true,
+        viewport,
+        centered: saved.is_none(),
         ..Default::default()
     };
 

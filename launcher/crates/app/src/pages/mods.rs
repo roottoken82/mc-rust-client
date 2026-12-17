@@ -1,10 +1,11 @@
 //! Mods page: Modrinth search, results grid, install into the selected
 //! profile and installed-mod list.
 
-use egui::{Align, Layout, RichText, ScrollArea, Ui};
+use egui::{Label, RichText, Ui};
 
 use crate::pages::{error_line, muted, page_header};
 use crate::state::{AppCommand, AppState};
+use crate::ui::{anim, skeleton};
 
 pub fn show(ui: &mut Ui, state: &mut AppState) {
     let theme = state.theme;
@@ -55,10 +56,10 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
     theme.card().show(ui, |ui| {
         theme.section_heading(ui, "Search Modrinth");
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let response = ui.add(
                 egui::TextEdit::singleline(&mut state.mods_query)
-                    .desired_width(360.0)
+                    .desired_width(320.0)
                     .hint_text("Search mods, e.g. sodium"),
             );
             let submit = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -86,95 +87,73 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
 
     // ----- results -----------------------------------------------------------
     let results = state.mod_results.clone();
-    if !results.is_empty() {
+    if state.mod_loading && results.is_empty() {
         theme.card().show(ui, |ui| {
             ui.label(
-                RichText::new(format!("Results ({})", results.len()))
+                RichText::new("Searching Modrinth…")
                     .size(16.0)
                     .strong()
                     .color(theme.text),
             );
             ui.add_space(4.0);
-            ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .max_height(360.0)
-                .show(ui, |ui| {
-                    for result in &results {
-                        let importing_this = state.mod_install_busy
-                            && state.mod_install_slug.as_deref() == Some(result.slug.as_str());
-                        let installable = selected.as_ref().is_some_and(|p| {
-                            p.loader.kind.supports_in_game_features() && !p.locked
-                        });
-                        egui::Frame::new()
-                            .fill(theme.card_bg)
-                            .stroke(egui::Stroke::new(1.0, theme.border()))
-                            .corner_radius(egui::CornerRadius::same(8))
-                            .inner_margin(egui::Margin::same(10))
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.vertical(|ui| {
-                                        ui.horizontal(|ui| {
-                                            ui.label(
-                                                RichText::new(&result.title)
-                                                    .size(15.0)
-                                                    .strong()
-                                                    .color(theme.text),
-                                            );
-                                            muted(ui, &theme, &format!("/ {}", result.slug));
-                                            if !result.project_type.is_empty() {
-                                                theme.badge(ui, &result.project_type, theme.accent_end);
-                                            }
-                                            if !result.categories.is_empty() {
-                                                theme.badge(
-                                                    ui,
-                                                    &result.categories.join(", "),
-                                                    theme.accent_start,
-                                                );
-                                            }
-                                        });
-                                        if !result.description.is_empty() {
-                                            ui.label(
-                                                RichText::new(&result.description)
-                                                    .size(13.0)
-                                                    .color(theme.text_secondary),
-                                            );
-                                        }
-                                        muted(
-                                            ui,
-                                            &theme,
-                                            &format!("{} downloads", result.downloads),
-                                        );
+            for index in 0..3 {
+                skeleton::mod_card(ui, &theme, index);
+                ui.add_space(6.0);
+            }
+        });
+        ui.add_space(12.0);
+    } else if !results.is_empty() {
+        theme.card().show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(format!("Results ({})", results.len()))
+                        .size(16.0)
+                        .strong()
+                        .color(theme.text),
+                );
+                if state.mod_loading {
+                    ui.spinner();
+                }
+            });
+            ui.add_space(4.0);
+            crate::ui::card_grid(ui, 270.0, 4, &results, |ui, _, result| {
+                let importing_this = state.mod_install_busy
+                    && state.mod_install_slug.as_deref() == Some(result.slug.as_str());
+                let installable = selected
+                    .as_ref()
+                    .is_some_and(|p| p.loader.kind.supports_in_game_features() && !p.locked);
+                anim::hover_scale_scope(ui, |ui| {
+                    egui::Frame::new()
+                        .fill(theme.card_bg)
+                        .stroke(egui::Stroke::new(1.0, theme.border()))
+                        .corner_radius(egui::CornerRadius::same(8))
+                        .inner_margin(egui::Margin::same(10))
+                        .show(ui, |ui| {
+                            result_info(ui, &theme, result);
+                            ui.add_space(4.0);
+                            ui.horizontal_wrapped(|ui| {
+                                if importing_this {
+                                    ui.spinner();
+                                }
+                                let label = if importing_this {
+                                    "Installing…"
+                                } else {
+                                    "Install"
+                                };
+                                if theme
+                                    .button(ui, label, true, installable && !state.mod_install_busy)
+                                    .clicked()
+                                    && let Some(profile) = &selected
+                                {
+                                    state.send(AppCommand::InstallMod {
+                                        profile_id: profile.id,
+                                        slug: result.slug.clone(),
                                     });
-                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        if importing_this {
-                                            ui.spinner();
-                                        }
-                                        let label = if importing_this {
-                                            "Installing…"
-                                        } else {
-                                            "Install"
-                                        };
-                                        if theme
-                                            .button(
-                                                ui,
-                                                label,
-                                                true,
-                                                installable && !state.mod_install_busy,
-                                            )
-                                            .clicked()
-                                            && let Some(profile) = &selected
-                                        {
-                                            state.send(AppCommand::InstallMod {
-                                                profile_id: profile.id,
-                                                slug: result.slug.clone(),
-                                            });
-                                        }
-                                    });
-                                });
+                                }
                             });
-                        ui.add_space(6.0);
-                    }
+                        });
                 });
+            });
         });
         ui.add_space(12.0);
     } else if !state.mod_loading && state.mod_error.is_none() {
@@ -201,7 +180,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                     let mods = profile.mods.clone();
                     for entry in &mods {
                         let mut enabled = entry.enabled;
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             let changed = ui.checkbox(&mut enabled, "").changed();
                             ui.label(
                                 RichText::new(&entry.name)
@@ -238,6 +217,38 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
             }
         });
     }
+}
+
+fn result_info(ui: &mut Ui, theme: &crate::theme::Theme, result: &modpacks::ModrinthSearchResult) {
+    ui.add(
+        Label::new(
+            RichText::new(&result.title)
+                .size(15.0)
+                .strong()
+                .color(theme.text),
+        )
+        .wrap(),
+    );
+    ui.horizontal_wrapped(|ui| {
+        muted(ui, theme, &format!("/ {}", result.slug));
+        if !result.project_type.is_empty() {
+            theme.badge(ui, &result.project_type, theme.accent_end);
+        }
+    });
+    if !result.categories.is_empty() {
+        muted(ui, theme, &result.categories.join(", "));
+    }
+    if !result.description.is_empty() {
+        ui.add(
+            Label::new(
+                RichText::new(&result.description)
+                    .size(13.0)
+                    .color(theme.text_secondary),
+            )
+            .wrap(),
+        );
+    }
+    muted(ui, theme, &format!("{} downloads", result.downloads));
 }
 
 fn source_label(entry: &rosty_core::model::ModEntry) -> String {
