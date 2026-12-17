@@ -315,12 +315,7 @@ fn home_skin_preview(ui: &mut Ui, state: &mut AppState, size: egui::Vec2) {
         PreviewSkinKind::DefaultSteve => {
             let signed_in = state.active_uuid.is_some();
             ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new("Steve")
-                        .size(12.0)
-                        .strong()
-                        .color(theme.text),
-                );
+                ui.label(RichText::new("Steve").size(12.0).strong().color(theme.text));
                 if signed_in {
                     muted(ui, &theme, "Default model");
                 } else {
@@ -341,11 +336,7 @@ fn home_skin_preview(ui: &mut Ui, state: &mut AppState, size: egui::Vec2) {
                 .map(|entry| entry.name.clone())
                 .unwrap_or_else(|| "Steve".to_string());
             ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(name)
-                        .size(12.0)
-                        .color(theme.text_secondary),
-                );
+                ui.label(RichText::new(name).size(12.0).color(theme.text_secondary));
                 theme.badge(ui, "Fallback model", theme.text_secondary);
             });
         }

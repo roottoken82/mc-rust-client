@@ -203,7 +203,18 @@ pub fn default_steve_texture() -> SkinTexture {
     let mut pixels = vec![0u8; SKIN_SIZE * SKIN_SIZE * 4];
     // Head (8x8x8 at 0,0).
     paint_cuboid_uv(
-        &mut pixels, 0, 0, 8, 8, 8, SKIN, SKIN, SKIN, SKIN, SKIN, SKIN,
+        &mut pixels,
+        0,
+        0,
+        8,
+        8,
+        8,
+        SKIN,
+        SKIN,
+        SKIN,
+        SKIN,
+        SKIN,
+        SKIN,
     );
     paint_cuboid_side_band(&mut pixels, 0, 0, 8, 8, 0, 2, HAIR);
     fill_skin_rect(&mut pixels, 24, 8, 8, 6, HAIR);
@@ -212,19 +223,52 @@ pub fn default_steve_texture() -> SkinTexture {
     fill_skin_rect(&mut pixels, 11, 14, 2, 1, HAIR);
     // Body (8x12x4 at 16,16).
     paint_cuboid_uv(
-        &mut pixels, 16, 16, 8, 12, 4, SHIRT, SHIRT, SHIRT, SHIRT, SHIRT, SHIRT,
+        &mut pixels,
+        16,
+        16,
+        8,
+        12,
+        4,
+        SHIRT,
+        SHIRT,
+        SHIRT,
+        SHIRT,
+        SHIRT,
+        SHIRT,
     );
     // Right arm (at 40,16) and left arm (at 32,48): shirt sleeves, skin hands.
     for (u0, v0) in [(40, 16), (32, 48)] {
         paint_cuboid_uv(
-            &mut pixels, u0, v0, 4, 12, 4, SHIRT, SKIN, SHIRT, SHIRT, SHIRT, SHIRT,
+            &mut pixels,
+            u0,
+            v0,
+            4,
+            12,
+            4,
+            SHIRT,
+            SKIN,
+            SHIRT,
+            SHIRT,
+            SHIRT,
+            SHIRT,
         );
         paint_cuboid_side_band(&mut pixels, u0, v0, 4, 4, 4, 8, SKIN);
     }
     // Right leg (at 0,16) and left leg (at 16,48): jeans with dark shoes.
     for (u0, v0) in [(0, 16), (16, 48)] {
         paint_cuboid_uv(
-            &mut pixels, u0, v0, 4, 12, 4, JEANS, SHOES, JEANS, JEANS, JEANS, JEANS,
+            &mut pixels,
+            u0,
+            v0,
+            4,
+            12,
+            4,
+            JEANS,
+            SHOES,
+            JEANS,
+            JEANS,
+            JEANS,
+            JEANS,
         );
         paint_cuboid_side_band(&mut pixels, u0, v0, 4, 4, 10, 2, SHOES);
     }
@@ -249,10 +293,32 @@ pub fn grey_fallback_texture() -> SkinTexture {
     ];
     for (u0, v0, ou0, ov0, w, h, d) in parts {
         paint_cuboid_uv(
-            &mut pixels, u0, v0, w, h, d, BASE, BASE, BASE, BASE, BASE, BASE,
+            &mut pixels,
+            u0,
+            v0,
+            w,
+            h,
+            d,
+            BASE,
+            BASE,
+            BASE,
+            BASE,
+            BASE,
+            BASE,
         );
         paint_cuboid_uv(
-            &mut pixels, ou0, ov0, w, h, d, OUTER, OUTER, OUTER, OUTER, OUTER, OUTER,
+            &mut pixels,
+            ou0,
+            ov0,
+            w,
+            h,
+            d,
+            OUTER,
+            OUTER,
+            OUTER,
+            OUTER,
+            OUTER,
+            OUTER,
         );
     }
     SkinTexture { pixels }
@@ -260,15 +326,13 @@ pub fn grey_fallback_texture() -> SkinTexture {
 
 /// Shared default Steve texture for the 3D preview.
 pub fn default_steve_shared() -> Arc<SkinTexture> {
-    static STEVE: LazyLock<Arc<SkinTexture>> =
-        LazyLock::new(|| Arc::new(default_steve_texture()));
+    static STEVE: LazyLock<Arc<SkinTexture>> = LazyLock::new(|| Arc::new(default_steve_texture()));
     Arc::clone(&STEVE)
 }
 
 /// Shared grey fallback texture for missing/corrupt skins.
 pub fn grey_fallback_shared() -> Arc<SkinTexture> {
-    static GREY: LazyLock<Arc<SkinTexture>> =
-        LazyLock::new(|| Arc::new(grey_fallback_texture()));
+    static GREY: LazyLock<Arc<SkinTexture>> = LazyLock::new(|| Arc::new(grey_fallback_texture()));
     Arc::clone(&GREY)
 }
 
@@ -968,6 +1032,10 @@ mod tests {
             [176, 181, 190, 190],
             "outer hat layer"
         );
-        assert_eq!(grey.sample(24.0, 40.0), [176, 181, 190, 190], "jacket layer");
+        assert_eq!(
+            grey.sample(24.0, 40.0),
+            [176, 181, 190, 190],
+            "jacket layer"
+        );
     }
 }

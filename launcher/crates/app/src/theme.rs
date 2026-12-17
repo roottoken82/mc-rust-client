@@ -358,8 +358,7 @@ impl Theme {
             ThemeStyle::Glass => {
                 let top = mix(self.background, self.accent_start, 0.10);
                 let bottom = mix(self.background, self.accent_end, 0.08);
-                ui.painter()
-                    .add(vertical_gradient_shape(rect, top, bottom));
+                ui.painter().add(vertical_gradient_shape(rect, top, bottom));
             }
             ThemeStyle::Standard => {}
         }
@@ -885,11 +884,7 @@ pub struct CardFrame {
 }
 
 impl CardFrame {
-    pub fn show<R>(
-        self,
-        ui: &mut Ui,
-        add_contents: impl FnOnce(&mut Ui) -> R,
-    ) -> InnerResponse<R> {
+    pub fn show<R>(self, ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
         if self.theme.style == ThemeStyle::Standard {
             return self.frame.show(ui, add_contents);
         }
@@ -1451,7 +1446,10 @@ mod tests {
             aero_ui.elevated,
         ] {
             let ratio = contrast_ratio(aero_ui.text_secondary, surface);
-            assert!(ratio >= MIN_TEXT_CONTRAST, "aero secondary contrast {ratio:.2}");
+            assert!(
+                ratio >= MIN_TEXT_CONTRAST,
+                "aero secondary contrast {ratio:.2}"
+            );
         }
 
         let glass = builtin("glass").expect("glass preset");

@@ -663,8 +663,7 @@ const LOOPBACK_OK_HTML: &str = "<!doctype html><meta charset=\"utf-8\"><title>Ro
 const LOOPBACK_FAIL_HTML: &str = "<!doctype html><meta charset=\"utf-8\"><title>Rosty sign-in</title><p>Sign-in failed. Return to Rosty Client.</p>";
 
 fn base64url_encode(input: &[u8]) -> String {
-    const TABLE: &[u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
     let mut i = 0;
     while i + 3 <= input.len() {
@@ -746,16 +745,16 @@ impl LoopbackCapture {
 
     /// Bind a specific address (used by tests).
     pub async fn bind_addr(addr: SocketAddr) -> Result<Self> {
-        let listener = TcpListener::bind(addr).await.map_err(|source| AuthError::Io {
-            path: format!("loopback {}", addr),
-            source,
-        })?;
-        let local = listener
-            .local_addr()
+        let listener = TcpListener::bind(addr)
+            .await
             .map_err(|source| AuthError::Io {
                 path: format!("loopback {}", addr),
                 source,
             })?;
+        let local = listener.local_addr().map_err(|source| AuthError::Io {
+            path: format!("loopback {}", addr),
+            source,
+        })?;
         Ok(Self {
             listener,
             addr: local,
@@ -770,16 +769,16 @@ impl LoopbackCapture {
     /// Non-redirect requests (for example `/favicon.ico`) are ignored.
     pub async fn wait_for_code(&self) -> Result<String> {
         loop {
-            let (mut stream, _) = self.listener.accept().await.map_err(|source| AuthError::Io {
-                path: format!("loopback {}", self.addr),
-                source,
-            })?;
+            let (mut stream, _) = self
+                .listener
+                .accept()
+                .await
+                .map_err(|source| AuthError::Io {
+                    path: format!("loopback {}", self.addr),
+                    source,
+                })?;
             let mut buf = [0u8; 8192];
-            let read = tokio::time::timeout(
-                LOOPBACK_REQUEST_TIMEOUT,
-                stream.read(&mut buf),
-            )
-            .await;
+            let read = tokio::time::timeout(LOOPBACK_REQUEST_TIMEOUT, stream.read(&mut buf)).await;
             let n = match read {
                 Ok(Ok(n)) if n > 0 => n,
                 _ => continue,
@@ -1021,11 +1020,9 @@ impl AuthManager {
         let code_verifier = generate_code_verifier()?;
         let code_challenge = pkce_code_challenge(&code_verifier);
         let redirect_uri = REDIRECT_URI.to_string();
-        let mut url = url::Url::parse(AZURE_AUTHORIZE).map_err(|err| {
-            AuthError::Api {
-                error: "configuration".to_string(),
-                description: format!("invalid authorize endpoint: {err}"),
-            }
+        let mut url = url::Url::parse(AZURE_AUTHORIZE).map_err(|err| AuthError::Api {
+            error: "configuration".to_string(),
+            description: format!("invalid authorize endpoint: {err}"),
         })?;
         url.query_pairs_mut()
             .append_pair("client_id", &client_id)
@@ -1771,13 +1768,13 @@ mod tests {
     async fn complete_auth_code_rejects_empty_code_or_verifier() {
         let dir = TempDir::new("complete-validation");
         let store = Arc::new(FileTokenStore::new(dir.path.join("accounts.enc")));
-        let manager = AuthManager::new(
-            Client::new(),
-            store,
-            Some("operator-client-id".to_string()),
-        );
+        let manager =
+            AuthManager::new(Client::new(), store, Some("operator-client-id".to_string()));
         assert!(matches!(
-            manager.complete_auth_code("", "verifier").await.unwrap_err(),
+            manager
+                .complete_auth_code("", "verifier")
+                .await
+                .unwrap_err(),
             AuthError::Api { .. }
         ));
         assert!(matches!(
@@ -1836,11 +1833,8 @@ mod tests {
     async fn begin_auth_code_builds_pkce_authorize_url() {
         let dir = TempDir::new("pkce-url");
         let store = Arc::new(FileTokenStore::new(dir.path.join("accounts.enc")));
-        let manager = AuthManager::new(
-            Client::new(),
-            store,
-            Some("operator-client-id".to_string()),
-        );
+        let manager =
+            AuthManager::new(Client::new(), store, Some("operator-client-id".to_string()));
         let start = manager.begin_auth_code().await.unwrap();
         assert_eq!(start.redirect_uri, REDIRECT_URI);
         assert!(start.redirect_uri.starts_with("http://localhost:"));
@@ -1929,11 +1923,7 @@ mod tests {
         store.accounts[0].expires_at = Utc::now() - ChronoDuration::seconds(5);
         store.accounts[0].refresh_token.clear();
         let fake = Arc::new(FakeTokenStore::new(store));
-        let manager = AuthManager::new(
-            Client::new(),
-            fake,
-            Some("operator-client-id".to_string()),
-        );
+        let manager = AuthManager::new(Client::new(), fake, Some("operator-client-id".to_string()));
         assert!(manager.restore_session().await.unwrap().is_none());
     }
 
@@ -1942,11 +1932,7 @@ mod tests {
         let mut store = sample_store();
         store.accounts[0].needs_relogin = true;
         let fake = Arc::new(FakeTokenStore::new(store));
-        let manager = AuthManager::new(
-            Client::new(),
-            fake,
-            Some("operator-client-id".to_string()),
-        );
+        let manager = AuthManager::new(Client::new(), fake, Some("operator-client-id".to_string()));
         assert!(manager.restore_session().await.unwrap().is_none());
         let mut legacy = sample_account("0123456789abcdef0123456789abcdef");
         legacy.needs_relogin = true;

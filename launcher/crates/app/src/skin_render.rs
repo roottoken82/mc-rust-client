@@ -83,9 +83,7 @@ pub fn show(
     size: egui::Vec2,
     theme: &Theme,
 ) -> egui::Response {
-    let fallback_texture = skin
-        .is_none()
-        .then(crate::skins::grey_fallback_shared);
+    let fallback_texture = skin.is_none().then(crate::skins::grey_fallback_shared);
     let (skin_id, skin_texture): (&str, &Arc<SkinTexture>) = match skin {
         Some((id, texture)) => (id, texture),
         None => (

@@ -8,8 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use auth::{
-    Account, AuthManager, AuthPhase, FileTokenStore, LOOPBACK_CODE_TTL, LoopbackCapture,
-    TokenStore,
+    Account, AuthManager, AuthPhase, FileTokenStore, LOOPBACK_CODE_TTL, LoopbackCapture, TokenStore,
 };
 use chrono::{DateTime, Utc};
 use downloads::{Checksum, DownloadManager, DownloadProgress, DownloadRequest};
@@ -1447,11 +1446,7 @@ impl AppState {
         Some(handle)
     }
 
-    fn resolve_library_preview(
-        &mut self,
-        entry: SkinEntry,
-        kind: PreviewSkinKind,
-    ) -> PreviewSkin {
+    fn resolve_library_preview(&mut self, entry: SkinEntry, kind: PreviewSkinKind) -> PreviewSkin {
         let texture = self.skin_texture(&entry.id);
         build_preview_skin(entry, kind, texture)
     }
@@ -2487,8 +2482,9 @@ async fn run_command(
                 let mut state = lock_shared(&shared);
                 state.auth_starting = false;
                 if let Err(err) = &open_result {
-                    state.auth_error =
-                        Some(format!("{err}. Copy the sign-in URL below into your browser."));
+                    state.auth_error = Some(format!(
+                        "{err}. Copy the sign-in URL below into your browser."
+                    ));
                 }
                 let message = if capture.is_some() {
                     "Complete sign-in in your browser. This window updates automatically after the redirect; if it does not, paste the redirected URL below."
@@ -2709,16 +2705,12 @@ async fn apply_skin_upload(
         return Err("active account changed while applying the skin; retry".to_string());
     }
     let account = if account.needs_relogin || account.is_expired() {
-        handle
-            .auth
-            .refresh(&account)
-            .await
-            .map_err(|e| {
-                format!(
-                    "Minecraft session expired and could not be refreshed: {}",
-                    e.user_message()
-                )
-            })?
+        handle.auth.refresh(&account).await.map_err(|e| {
+            format!(
+                "Minecraft session expired and could not be refreshed: {}",
+                e.user_message()
+            )
+        })?
     } else {
         account
     };
@@ -2745,8 +2737,11 @@ async fn complete_auth_flow(
 ) -> Result<(), String> {
     {
         let mut state = lock_shared(shared);
-        let canceled =
-            state.auth_cancel || state.auth_flow.as_ref().is_some_and(|flow| flow.cancel_requested);
+        let canceled = state.auth_cancel
+            || state
+                .auth_flow
+                .as_ref()
+                .is_some_and(|flow| flow.cancel_requested);
         if canceled {
             state.auth_cancel = false;
             if let Some(flow) = state.auth_flow.as_mut() {
@@ -3133,7 +3128,7 @@ fn build_preview_skin(
 
 #[cfg(test)]
 mod tests {
-    use super::{build_preview_skin, parse_code_from_url, PreviewSkinKind, SkinEntry, SkinVariant};
+    use super::{PreviewSkinKind, SkinEntry, SkinVariant, build_preview_skin, parse_code_from_url};
 
     #[test]
     fn missing_or_corrupt_texture_uses_grey_fallback() {

@@ -290,17 +290,14 @@ fn show_mce_steps(ui: &mut Ui, theme: &Theme) {
         "4. Set ROSTY_MS_CLIENT_ID to your Application (client) id and restart Rosty.".to_string(),
     ];
     for step in &steps {
-        ui.add(
-            egui::Label::new(
-                RichText::new(step)
-                    .size(13.0)
-                    .color(theme.text_secondary),
-            )
-            .wrap(),
-        );
+        ui.add(egui::Label::new(RichText::new(step).size(13.0).color(theme.text_secondary)).wrap());
     }
     ui.add_space(4.0);
-    muted(ui, theme, "See docs/development/MCE-REVIEW.md for the full procedure.");
+    muted(
+        ui,
+        theme,
+        "See docs/development/MCE-REVIEW.md for the full procedure.",
+    );
 }
 
 fn account_row(
