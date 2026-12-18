@@ -456,6 +456,12 @@ $msvc = Test-MsvcAvailable
 $CargoTargetArgs = @()
 $TargetSubdir = ""
 
+# Windows builds use a dedicated target dir so they never collide with a Linux
+# build sharing this same directory (e.g. WSL /mnt/c). This avoids the mixed
+# '/'+'\' fingerprint paths and the temp-dir "os error 2" failures.
+$WinTargetDir = Join-Path $LauncherDir "target-win"
+$env:CARGO_TARGET_DIR = $WinTargetDir
+
 if ($msvc.Available -and ($rustcHost -notlike "*windows-gnu")) {
     Write-Host ("Toolchain: MSVC (cl.exe: " + $msvc.Cl + "; Windows SDK: found)")
 } else {
@@ -508,10 +514,11 @@ Write-Host ("JDK: using " + $jdk.Home + " (" + $jdk.Version + ")")
 
 # --- Clean (stale cross-OS artifacts) ----------------------------------------
 if ($CleanMode) {
-    Write-Step "Cleaning launcher\target"
-    $targetDir = Join-Path $LauncherDir "target"
-    if (Test-Path -LiteralPath $targetDir -PathType Container) {
-        Remove-Item -LiteralPath $targetDir -Recurse -Force
+    Write-Step "Cleaning launcher target dirs"
+    foreach ($dir in @($WinTargetDir, (Join-Path $LauncherDir "target"))) {
+        if (Test-Path -LiteralPath $dir -PathType Container) {
+            Remove-Item -LiteralPath $dir -Recurse -Force
+        }
     }
 }
 
@@ -562,7 +569,7 @@ try {
     Pop-Location
 }
 
-$TargetBase = Join-Path $LauncherDir "target"
+$TargetBase = $WinTargetDir
 if ($TargetSubdir) {
     $TargetBase = Join-Path $TargetBase $TargetSubdir
 }
