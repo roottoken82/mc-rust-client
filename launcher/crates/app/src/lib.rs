@@ -95,7 +95,7 @@ impl eframe::App for RostyApp {
         egui::CentralPanel::default()
             .frame(theme.page_frame())
             .show(ui, |ui| {
-                theme.paint_page_background(ui);
+                theme.paint_background(ui, ui.max_rect());
                 pages::route(ui, &mut self.state);
             });
         ui::toast::show(ui.ctx(), &mut self.state);

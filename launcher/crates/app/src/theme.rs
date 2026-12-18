@@ -5,6 +5,7 @@
 
 use std::f32::consts::PI;
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use egui::epaint::RectShape;
 use egui::style::{Selection, WidgetVisuals, Widgets};
@@ -13,8 +14,7 @@ use egui::{
     Painter, Rect, Response, RichText, Sense, Shadow, Stroke, StrokeKind, TextStyle, Ui, Visuals,
     pos2, vec2,
 };
-use rosty_core::theme::{self as core_theme, THEME_FORMAT, THEME_VERSION, Theme as CoreTheme};
-use serde::{Deserialize, Serialize};
+use rosty_core::theme::{self as core_theme, Theme as CoreTheme};
 
 use crate::ui::anim;
 
@@ -28,6 +28,22 @@ pub enum ThemeStyle {
     /// Glassmorphism approximation. egui has no backdrop-blur pass, so this
     /// uses a translucent frame fill layered with a subtle gradient, a light
     /// top sheen and hairline inner borders instead of real blurred panels.
+    Glass,
+}
+
+/// Built-in preset identity driving per-theme procedural backgrounds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ThemePreset {
+    #[default]
+    Classic,
+    Dracula,
+    TokyoNight,
+    CatppuccinMocha,
+    Nord,
+    Oceanic,
+    Ultraviolet,
+    Porcelain,
+    FrutigerAero,
     Glass,
 }
 
@@ -53,6 +69,7 @@ pub struct Theme {
     pub warning: Color32,
     pub error: Color32,
     pub style: ThemeStyle,
+    pub preset: ThemePreset,
 }
 
 impl Default for Theme {
@@ -100,10 +117,23 @@ impl Theme {
             warning: parse(&colors.warning, fallback.warning),
             error: parse(&colors.error, fallback.error),
             style: ThemeStyle::Standard,
+            preset: ThemePreset::Classic,
         };
-        resolved.style = match theme.preset.as_deref() {
-            Some(preset) if preset == core_theme::PRESET_FRUTIGER_AERO => ThemeStyle::FrutigerAero,
-            Some(preset) if preset == core_theme::PRESET_GLASS => ThemeStyle::Glass,
+        resolved.preset = match theme.preset.as_deref() {
+            Some(core_theme::PRESET_DRACULA) => ThemePreset::Dracula,
+            Some(core_theme::PRESET_TOKYO_NIGHT) => ThemePreset::TokyoNight,
+            Some(core_theme::PRESET_CATPPUCCIN_MOCHA) => ThemePreset::CatppuccinMocha,
+            Some(core_theme::PRESET_NORD) => ThemePreset::Nord,
+            Some(core_theme::PRESET_OCEANIC) => ThemePreset::Oceanic,
+            Some(core_theme::PRESET_ULTRAVIOLET) => ThemePreset::Ultraviolet,
+            Some(core_theme::PRESET_PORCELAIN) => ThemePreset::Porcelain,
+            Some(core_theme::PRESET_FRUTIGER_AERO) => ThemePreset::FrutigerAero,
+            Some(core_theme::PRESET_GLASS) => ThemePreset::Glass,
+            _ => ThemePreset::Classic,
+        };
+        resolved.style = match resolved.preset {
+            ThemePreset::FrutigerAero => ThemeStyle::FrutigerAero,
+            ThemePreset::Glass => ThemeStyle::Glass,
             _ => ThemeStyle::Standard,
         };
         // Rendered secondary text must remain readable on every theme surface
@@ -177,6 +207,7 @@ impl Theme {
     /// Install the Rosty visual language on an egui context.
     pub fn apply(&self, ctx: &Context) {
         ctx.set_theme(egui::ThemePreference::Dark);
+        let control_radius = self.control_radius();
         let mut visuals = Visuals::dark();
         visuals.dark_mode = true;
         visuals.panel_fill = self.background;
@@ -190,8 +221,8 @@ impl Theme {
         visuals.warn_fg_color = self.warning;
         visuals.error_fg_color = self.error;
         visuals.window_stroke = Stroke::new(1.0, self.border_color);
-        visuals.window_corner_radius = CornerRadius::same(12);
-        visuals.menu_corner_radius = CornerRadius::same(8);
+        visuals.window_corner_radius = CornerRadius::same(self.card_radius());
+        visuals.menu_corner_radius = CornerRadius::same(control_radius);
         visuals.selection = Selection {
             bg_fill: self.selection,
             stroke: Stroke::new(1.0, self.focus),
@@ -202,7 +233,7 @@ impl Theme {
                 weak_bg_fill: self.background,
                 bg_stroke: Stroke::new(1.0, self.border_color),
                 fg_stroke: Stroke::new(1.0, self.text),
-                corner_radius: CornerRadius::same(8),
+                corner_radius: CornerRadius::same(control_radius),
                 expansion: 0.0,
             },
             inactive: WidgetVisuals {
@@ -210,7 +241,7 @@ impl Theme {
                 weak_bg_fill: self.card_bg,
                 bg_stroke: Stroke::new(1.0, self.border_color),
                 fg_stroke: Stroke::new(1.0, self.text),
-                corner_radius: CornerRadius::same(8),
+                corner_radius: CornerRadius::same(control_radius),
                 expansion: 0.0,
             },
             hovered: WidgetVisuals {
@@ -218,7 +249,7 @@ impl Theme {
                 weak_bg_fill: self.hover,
                 bg_stroke: Stroke::new(1.0, self.focus),
                 fg_stroke: Stroke::new(1.0, self.text),
-                corner_radius: CornerRadius::same(8),
+                corner_radius: CornerRadius::same(control_radius),
                 expansion: 0.0,
             },
             active: WidgetVisuals {
@@ -226,7 +257,7 @@ impl Theme {
                 weak_bg_fill: self.selection,
                 bg_stroke: Stroke::new(1.0, self.focus),
                 fg_stroke: Stroke::new(1.0, self.selection_text()),
-                corner_radius: CornerRadius::same(8),
+                corner_radius: CornerRadius::same(control_radius),
                 expansion: 0.0,
             },
             open: WidgetVisuals {
@@ -234,7 +265,7 @@ impl Theme {
                 weak_bg_fill: self.elevated,
                 bg_stroke: Stroke::new(1.0, self.focus),
                 fg_stroke: Stroke::new(1.0, self.text),
-                corner_radius: CornerRadius::same(8),
+                corner_radius: CornerRadius::same(control_radius),
                 expansion: 0.0,
             },
         };
@@ -285,8 +316,24 @@ impl Theme {
 
     fn card_radius(&self) -> u8 {
         match self.style {
+            ThemeStyle::FrutigerAero => 16,
+            ThemeStyle::Glass => 20,
+            ThemeStyle::Standard => 12,
+        }
+    }
+
+    fn control_radius(&self) -> u8 {
+        match self.style {
+            ThemeStyle::FrutigerAero => 10,
+            ThemeStyle::Glass => 16,
+            ThemeStyle::Standard => 8,
+        }
+    }
+
+    fn play_radius(&self) -> u8 {
+        match self.style {
             ThemeStyle::FrutigerAero => 14,
-            ThemeStyle::Glass => 12,
+            ThemeStyle::Glass => 20,
             ThemeStyle::Standard => 12,
         }
     }
@@ -298,8 +345,9 @@ impl Theme {
     pub fn card(&self) -> CardFrame {
         let radius = self.card_radius();
         let fill = match self.style {
+            ThemeStyle::FrutigerAero => with_alpha(self.card_bg, 228),
             ThemeStyle::Glass => with_alpha(self.card_bg, 205),
-            _ => self.card_bg,
+            ThemeStyle::Standard => self.card_bg,
         };
         let stroke = match self.style {
             ThemeStyle::FrutigerAero => Stroke::new(1.2, with_alpha(self.border_color, 235)),
@@ -340,45 +388,212 @@ impl Theme {
         }
     }
 
-    /// Paint the styled page background behind page content.
-    pub fn paint_page_background(&self, ui: &Ui) {
-        let rect = ui.max_rect();
-        match self.style {
-            ThemeStyle::FrutigerAero => {
-                let bottom = mix(self.background, self.elevated, 0.55);
-                ui.painter()
-                    .add(vertical_gradient_shape(rect, self.background, bottom));
-                let gloss_height = (rect.height() * 0.18).clamp(0.0, 180.0);
-                ui.painter().add(egui::Shape::Rect(RectShape::filled(
-                    Rect::from_min_size(rect.min, vec2(rect.width(), gloss_height)),
-                    CornerRadius::ZERO,
-                    with_alpha(Color32::WHITE, 28),
-                )));
-            }
-            ThemeStyle::Glass => {
-                let top = mix(self.background, self.accent_start, 0.10);
-                let bottom = mix(self.background, self.accent_end, 0.08);
-                ui.painter().add(vertical_gradient_shape(rect, top, bottom));
-            }
-            ThemeStyle::Standard => {}
+    /// Paint the styled page background behind page content. Called on every
+    /// page through the central panel before the routed page is drawn.
+    pub fn paint_background(&self, ui: &Ui, rect: Rect) {
+        if rect.width() <= 0.0 || rect.height() <= 0.0 {
+            return;
         }
+        match self.preset {
+            ThemePreset::Classic => {
+                ui.painter().rect_filled(rect, CornerRadius::ZERO, self.background);
+            }
+            ThemePreset::FrutigerAero => self.paint_aero_background(ui, rect),
+            ThemePreset::Glass => self.paint_glass_background(ui, rect),
+            _ => {
+                let (top, bottom) = match self.preset {
+                    ThemePreset::Dracula => (
+                        mix(self.background, self.sidebar, 0.20),
+                        mix(self.background, self.sidebar, 0.85),
+                    ),
+                    ThemePreset::TokyoNight => (
+                        mix(self.background, self.accent_start, 0.05),
+                        mix(self.background, self.elevated, 0.25),
+                    ),
+                    ThemePreset::CatppuccinMocha => (
+                        mix(self.background, self.elevated, 0.08),
+                        mix(self.background, self.accent_start, 0.10),
+                    ),
+                    ThemePreset::Nord => (
+                        mix(self.background, self.accent_start, 0.06),
+                        mix(self.background, self.sidebar, 0.80),
+                    ),
+                    ThemePreset::Oceanic => (
+                        mix(self.background, self.accent_start, 0.06),
+                        mix(self.background, self.accent_end, 0.12),
+                    ),
+                    ThemePreset::Ultraviolet => (
+                        mix(self.background, self.accent_end, 0.08),
+                        mix(self.background, self.accent_start, 0.08),
+                    ),
+                    ThemePreset::Porcelain => (
+                        mix(self.background, self.elevated, 0.85),
+                        mix(self.background, self.sidebar, 0.80),
+                    ),
+                    _ => (self.background, self.sidebar),
+                };
+                let painter = ui.painter();
+                painter.add(vertical_gradient_shape(rect, top, bottom));
+                let band = Rect::from_min_size(rect.min, vec2(rect.width(), 2.0));
+                self.selection_gradient(painter, band, 0.0);
+            }
+        }
+    }
+
+    /// Paint the styled page background using the current page rect.
+    pub fn paint_page_background(&self, ui: &Ui) {
+        self.paint_background(ui, ui.max_rect());
+    }
+
+    fn paint_aero_background(&self, ui: &Ui, rect: Rect) {
+        let painter = ui.painter();
+        let sky_top = mix(self.background, self.accent_start, 0.42);
+        let sky_bottom = mix(self.background, self.elevated, 0.78);
+        painter.add(vertical_gradient_shape(rect, sky_top, sky_bottom));
+
+        // Soft sun glow in the upper right.
+        let sun = pos2(
+            rect.right() - rect.width() * 0.18,
+            rect.top() + rect.height() * 0.16,
+        );
+        let sun_radius = (rect.width().min(rect.height()) * 0.22).clamp(60.0, 180.0);
+        for step in 0..3u8 {
+            let scale = 1.0 - f32::from(step) * 0.22;
+            painter.circle_filled(
+                sun,
+                sun_radius * scale,
+                with_alpha(Color32::WHITE, 12 + step * 6),
+            );
+        }
+
+        // Green meadow band along the bottom edge.
+        let meadow_height = (rect.height() * 0.20)
+            .clamp(64.0, 170.0)
+            .min(rect.height() * 0.45);
+        let meadow = Rect::from_min_max(
+            pos2(rect.left(), rect.bottom() - meadow_height),
+            rect.max,
+        );
+        let meadow_top = mix(self.success, self.elevated, 0.48);
+        let meadow_bottom = mix(self.success, self.background, 0.18);
+        painter.add(vertical_gradient_shape(meadow, meadow_top, meadow_bottom));
+        let horizon = Rect::from_min_size(meadow.min, vec2(meadow.width(), 1.5));
+        painter.rect_filled(horizon, CornerRadius::ZERO, with_alpha(Color32::WHITE, 96));
+
+        // Slow floating bubbles, static when reduced motion is enabled.
+        let animations = anim::Animations::from_ctx(ui.ctx());
+        let time = if animations.enabled() {
+            ui.ctx().request_repaint_after(Duration::from_millis(60));
+            ui.ctx().input(|i| i.time) as f32
+        } else {
+            0.0
+        };
+        for index in 0..16u8 {
+            let seed = f32::from(index) * 7.129 + 1.37;
+            let r1 = ((seed * 12.9898).sin() * 43_758.547).rem_euclid(1.0);
+            let r2 = ((seed * 78.233).sin() * 24_634.635).rem_euclid(1.0);
+            let r3 = ((seed * 37.719).sin() * 14375.8543).rem_euclid(1.0);
+            let radius = 3.0 + r3 * (rect.width().min(720.0) * 0.014).clamp(4.0, 14.0);
+            let speed = 0.010 + r2 * 0.016;
+            let travel = (r2 + time * speed).rem_euclid(1.0);
+            let usable_w = (rect.width() - radius * 2.0).max(0.0);
+            let usable_h = (rect.height() - radius * 2.0).max(0.0);
+            let wobble = (time * 0.25 + f32::from(index) * 1.7).sin() * (4.0 + r3 * 6.0);
+            let min_x = rect.left() + radius;
+            let max_x = (rect.right() - radius).max(min_x);
+            let x = (min_x + r1 * usable_w + wobble).clamp(min_x, max_x);
+            let y = rect.bottom() - radius - travel * usable_h;
+            let center = pos2(x, y);
+            let fill = with_alpha(mix(self.elevated, self.accent_start, 0.35), 36);
+            painter.circle_filled(center, radius, fill);
+            painter.circle_stroke(
+                center,
+                radius,
+                Stroke::new(1.0, with_alpha(Color32::WHITE, 110)),
+            );
+            painter.circle_filled(
+                pos2(x - radius * 0.35, y - radius * 0.35),
+                (radius * 0.22).max(1.0),
+                with_alpha(Color32::WHITE, 150),
+            );
+        }
+    }
+
+    fn paint_glass_background(&self, ui: &Ui, rect: Rect) {
+        let painter = ui.painter();
+        let top = mix(self.background, self.accent_start, 0.10);
+        let bottom = mix(self.background, self.accent_end, 0.14);
+        painter.add(vertical_gradient_shape(rect, top, bottom));
+
+        let min_dim = rect.width().min(rect.height());
+        paint_soft_glow(
+            painter,
+            pos2(
+                rect.right() - rect.width() * 0.15,
+                rect.top() + rect.height() * 0.18,
+            ),
+            min_dim * 0.30,
+            with_alpha(self.accent_start, 28),
+        );
+        paint_soft_glow(
+            painter,
+            pos2(
+                rect.left() + rect.width() * 0.12,
+                rect.bottom() - rect.height() * 0.15,
+            ),
+            min_dim * 0.36,
+            with_alpha(self.accent_end, 24),
+        );
+
+        let reflection_height = (rect.height() * 0.20).clamp(40.0, 180.0).min(rect.height());
+        let reflection = Rect::from_min_size(rect.min, vec2(rect.width(), reflection_height));
+        painter.add(vertical_gradient_shape(
+            reflection,
+            with_alpha(Color32::WHITE, 22),
+            with_alpha(Color32::WHITE, 0),
+        ));
     }
 
     /// Paint the styled sidebar background behind navigation items.
     pub fn paint_sidebar_background(&self, ui: &Ui) {
         let rect = ui.max_rect();
-        match self.style {
-            ThemeStyle::FrutigerAero => {
-                let top = mix(self.sidebar, self.elevated, 0.35);
-                ui.painter()
-                    .add(vertical_gradient_shape(rect, top, self.sidebar));
+        let painter = ui.painter();
+        match self.preset {
+            ThemePreset::Classic => {
+                painter.rect_filled(rect, CornerRadius::ZERO, self.sidebar);
             }
-            ThemeStyle::Glass => {
+            ThemePreset::FrutigerAero => {
+                let top = mix(self.sidebar, self.accent_start, 0.20);
+                let bottom = mix(self.sidebar, self.elevated, 0.55);
+                painter.add(vertical_gradient_shape(rect, top, bottom));
+                let band_height = (rect.height() * 0.12).clamp(30.0, 100.0).min(rect.height());
+                let band = Rect::from_min_max(
+                    pos2(rect.left(), rect.bottom() - band_height),
+                    rect.max,
+                );
+                painter.add(vertical_gradient_shape(
+                    band,
+                    with_alpha(mix(self.success, self.elevated, 0.50), 170),
+                    with_alpha(mix(self.success, self.background, 0.25), 210),
+                ));
+            }
+            ThemePreset::Glass => {
+                let top = mix(self.sidebar, self.accent_start, 0.12);
                 let bottom = mix(self.sidebar, self.background, 0.45);
-                ui.painter()
-                    .add(vertical_gradient_shape(rect, self.sidebar, bottom));
+                painter.add(vertical_gradient_shape(rect, top, bottom));
+                let sheen_height = (rect.height() * 0.18).clamp(30.0, 120.0).min(rect.height());
+                let sheen = Rect::from_min_size(rect.min, vec2(rect.width(), sheen_height));
+                painter.add(vertical_gradient_shape(
+                    sheen,
+                    with_alpha(Color32::WHITE, 14),
+                    with_alpha(Color32::WHITE, 0),
+                ));
             }
-            ThemeStyle::Standard => {}
+            _ => {
+                let top = mix(self.sidebar, self.accent_start, 0.05);
+                let bottom = mix(self.sidebar, self.background, 0.45);
+                painter.add(vertical_gradient_shape(rect, top, bottom));
+            }
         }
     }
 
@@ -410,7 +625,7 @@ impl Theme {
             ThemeStyle::FrutigerAero => Frame::new()
                 .fill(self.elevated)
                 .stroke(Stroke::new(1.2, self.border_color))
-                .corner_radius(CornerRadius::same(16))
+                .corner_radius(CornerRadius::same(18))
                 .inner_margin(Margin::same(18))
                 .shadow(Shadow {
                     offset: [0, 10],
@@ -424,7 +639,7 @@ impl Theme {
                     0.8,
                     with_alpha(mix(self.border_color, self.text, 0.2), 210),
                 ))
-                .corner_radius(CornerRadius::same(14))
+                .corner_radius(CornerRadius::same(24))
                 .inner_margin(Margin::same(18))
                 .shadow(Shadow {
                     offset: [0, 8],
@@ -448,9 +663,17 @@ impl Theme {
 
     /// Sidebar panel container.
     pub fn sidebar_frame(&self) -> Frame {
+        let stroke = match self.style {
+            ThemeStyle::FrutigerAero => Stroke::new(1.2, with_alpha(self.border_color, 235)),
+            ThemeStyle::Glass => Stroke::new(
+                0.8,
+                with_alpha(mix(self.border_color, self.text, 0.18), 190),
+            ),
+            ThemeStyle::Standard => Stroke::new(1.0, self.border_color),
+        };
         Frame::new()
             .fill(self.sidebar)
-            .stroke(Stroke::new(1.0, self.border_color))
+            .stroke(stroke)
             .inner_margin(Margin::same(16))
     }
 
@@ -494,6 +717,74 @@ impl Theme {
             .response
     }
 
+    fn paint_button_highlight(
+        &self,
+        painter: &Painter,
+        rect: Rect,
+        radius: u8,
+        primary: bool,
+        enabled: bool,
+    ) {
+        if !enabled || rect.width() <= 2.0 || rect.height() <= 2.0 {
+            return;
+        }
+        match self.style {
+            ThemeStyle::FrutigerAero => {
+                let sheen_height = (rect.height() * 0.46).clamp(2.0, rect.height() * 0.5);
+                let sheen = Rect::from_min_size(
+                    rect.min + vec2(1.0, 1.0),
+                    vec2((rect.width() - 2.0).max(0.0), sheen_height),
+                );
+                let alpha = if primary { 92 } else { 60 };
+                painter.add(egui::Shape::Rect(RectShape::filled(
+                    sheen,
+                    CornerRadius {
+                        nw: radius.saturating_sub(1),
+                        ne: radius.saturating_sub(1),
+                        sw: radius / 2,
+                        se: radius / 2,
+                    },
+                    with_alpha(Color32::WHITE, alpha),
+                )));
+                let spec = Rect::from_min_size(
+                    rect.min + vec2(rect.width() * 0.12, 2.5),
+                    vec2((rect.width() * 0.4).max(8.0), 1.5),
+                );
+                painter.rect_filled(spec, CornerRadius::same(1), with_alpha(Color32::WHITE, 160));
+            }
+            ThemeStyle::Glass => {
+                let inset = f32::from(radius) * 0.6;
+                let top_line = Rect::from_min_size(
+                    rect.min + vec2(inset, 1.0),
+                    vec2((rect.width() - inset * 2.0).max(0.0), 1.0),
+                );
+                painter.rect_filled(
+                    top_line,
+                    CornerRadius::same(1),
+                    with_alpha(Color32::WHITE, 80),
+                );
+                if primary {
+                    let gloss_height = (rect.height() * 0.42).clamp(2.0, rect.height() * 0.5);
+                    let gloss = Rect::from_min_size(
+                        rect.min + vec2(1.5, 1.5),
+                        vec2((rect.width() - 3.0).max(0.0), gloss_height),
+                    );
+                    painter.add(egui::Shape::Rect(RectShape::filled(
+                        gloss,
+                        CornerRadius {
+                            nw: radius.saturating_sub(2),
+                            ne: radius.saturating_sub(2),
+                            sw: 2,
+                            se: 2,
+                        },
+                        with_alpha(Color32::WHITE, 36),
+                    )));
+                }
+            }
+            ThemeStyle::Standard => {}
+        }
+    }
+
     /// Standard button with hover, press and disabled states.
     pub fn button(&self, ui: &mut Ui, label: &str, primary: bool, enabled: bool) -> Response {
         let text_color = if !enabled {
@@ -534,6 +825,7 @@ impl Theme {
             1.0
         };
         let draw_rect = Rect::from_center_size(rect.center(), rect.size() * scale);
+        let radius = self.control_radius();
         let border = if hovered || focused {
             self.focus
         } else if primary {
@@ -552,7 +844,7 @@ impl Theme {
             if glow > 0.01 {
                 let shape = RectShape::filled(
                     draw_rect.expand(3.0),
-                    CornerRadius::same(10),
+                    CornerRadius::same(radius + 2),
                     with_alpha(self.accent_end, (90.0 * glow) as u8),
                 )
                 .with_blur_width(12.0);
@@ -575,33 +867,45 @@ impl Theme {
             paint_gradient_rect_phase(
                 painter,
                 draw_rect,
-                8.0,
+                f32::from(radius),
                 start,
                 end,
                 anim::gradient_phase(&ctx),
             );
         } else {
+            let (base_bg, hover_bg) = match self.style {
+                ThemeStyle::Glass => (
+                    with_alpha(self.card_bg, 170),
+                    with_alpha(self.hover, 205),
+                ),
+                ThemeStyle::FrutigerAero => (
+                    with_alpha(self.card_bg, 225),
+                    with_alpha(self.hover, 235),
+                ),
+                ThemeStyle::Standard => (self.card_bg, self.hover),
+            };
             let bg = if !enabled {
-                self.card_bg
+                base_bg
             } else if down {
                 self.soft(self.accent_start, 0.32)
             } else if hovered {
-                self.hover
+                hover_bg
             } else {
-                self.card_bg
+                base_bg
             };
-            painter.rect_filled(draw_rect, CornerRadius::same(8), bg);
+            painter.rect_filled(draw_rect, CornerRadius::same(radius), bg);
         }
+        self.paint_button_highlight(painter, draw_rect, radius, primary, enabled);
         painter.rect_stroke(
             draw_rect,
-            CornerRadius::same(8),
+            CornerRadius::same(radius),
             Stroke::new(1.0, border),
             StrokeKind::Inside,
         );
         if focused {
             painter.rect_stroke(
                 draw_rect.expand(2.0),
-                CornerRadius::same(10),
+                CornerRadius::same(radius + 2),
                 Stroke::new(2.0, self.focus),
                 StrokeKind::Inside,
             );
@@ -652,10 +956,11 @@ impl Theme {
             0.0
         };
         let painter = ui.painter();
+        let radius = self.play_radius();
         if glow > 0.01 {
             let shape = RectShape::filled(
                 draw_rect.expand(4.0),
-                CornerRadius::same(14),
+                CornerRadius::same(radius + 2),
                 with_alpha(self.accent_end, (110.0 * glow) as u8),
             )
             .with_blur_width(16.0);
@@ -681,21 +986,22 @@ impl Theme {
         paint_gradient_rect_phase(
             painter,
             draw_rect,
-            12.0,
+            f32::from(radius),
             start,
             end,
             anim::gradient_phase(&ctx),
         );
+        self.paint_button_highlight(painter, draw_rect, radius, true, enabled);
         painter.rect_stroke(
             draw_rect,
-            CornerRadius::same(12),
+            CornerRadius::same(radius),
             Stroke::new(if hovered || focused { 2.0 } else { 1.0 }, border),
             StrokeKind::Inside,
         );
         if focused {
             painter.rect_stroke(
                 draw_rect.expand(2.0),
-                CornerRadius::same(14),
+                CornerRadius::same(radius + 2),
                 Stroke::new(2.0, self.focus),
                 StrokeKind::Inside,
             );
@@ -728,11 +1034,13 @@ impl Theme {
         let (rect, response) = ui.allocate_exact_size(vec2(width, 42.0), Sense::click());
         let hovered = response.hovered();
         let painter = ui.painter();
+        let radius = self.control_radius();
         let active_text = self.accent_text();
         if active {
-            self.gradient_rect(painter, rect, 8.0);
+            self.gradient_rect(painter, rect, f32::from(radius));
+            self.paint_button_highlight(painter, rect, radius, true, true);
         } else if hovered {
-            painter.rect_filled(rect, CornerRadius::same(8), self.hover);
+            painter.rect_filled(rect, CornerRadius::same(radius), self.hover);
         }
         if active {
             let bar = Rect::from_min_size(
@@ -757,7 +1065,7 @@ impl Theme {
         if response.has_focus() {
             painter.rect_stroke(
                 rect.expand(2.0),
-                CornerRadius::same(10),
+                CornerRadius::same(radius + 2),
                 Stroke::new(2.0, self.focus),
                 StrokeKind::Inside,
             );
@@ -772,22 +1080,24 @@ impl Theme {
         let focused = response.has_focus();
         let ctx = ui.ctx().clone();
         let painter = ui.painter();
+        let radius = self.control_radius();
         if active {
             let phase = anim::gradient_phase(&ctx);
             paint_gradient_rect_phase(
                 painter,
                 rect,
-                10.0,
+                f32::from(radius),
                 self.accent_start,
                 self.accent_end,
                 phase,
             );
+            self.paint_button_highlight(painter, rect, radius, true, true);
         } else if hovered {
-            painter.rect_filled(rect, CornerRadius::same(10), self.hover);
+            painter.rect_filled(rect, CornerRadius::same(radius), self.hover);
         }
         painter.rect_stroke(
             rect,
-            CornerRadius::same(10),
+            CornerRadius::same(radius),
             Stroke::new(
                 1.0,
                 if focused || hovered {
@@ -801,7 +1111,7 @@ impl Theme {
         if focused {
             painter.rect_stroke(
                 rect.expand(2.0),
-                CornerRadius::same(12),
+                CornerRadius::same(radius + 2),
                 Stroke::new(2.0, self.focus),
                 StrokeKind::Inside,
             );
@@ -975,6 +1285,24 @@ fn card_decoration(theme: &Theme, rect: Rect) -> egui::Shape {
                 },
                 with_alpha(Color32::WHITE, 16),
             )));
+            // Offset refraction sheen: a narrower band shifted from the top
+            // left so the panel reads as a curved, liquid glass surface.
+            let offset_sheen = Rect::from_min_size(
+                inner.min + vec2(4.0, 2.0),
+                vec2(
+                    (inner.width() - 16.0).max(0.0),
+                    (inner.height() * 0.22).clamp(4.0, 16.0),
+                ),
+            );
+            if let Some(shape) = gradient_mesh_shape(
+                offset_sheen,
+                radius.saturating_sub(4) as f32,
+                with_alpha(Color32::WHITE, 30),
+                with_alpha(Color32::WHITE, 0),
+                0.0,
+            ) {
+                shapes.push(shape);
+            }
             shapes.push(egui::Shape::Rect(RectShape::stroke(
                 inner,
                 CornerRadius::same(radius),
@@ -984,6 +1312,16 @@ fn card_decoration(theme: &Theme, rect: Rect) -> egui::Shape {
             egui::Shape::Vec(shapes)
         }
         ThemeStyle::Standard => egui::Shape::Noop,
+    }
+}
+
+fn paint_soft_glow(painter: &Painter, center: egui::Pos2, radius: f32, color: Color32) {
+    const LAYERS: u8 = 6;
+    let alpha = color.a();
+    for layer in 0..LAYERS {
+        let t = f32::from(layer + 1) / f32::from(LAYERS);
+        let r = radius * (1.0 - t * 0.72);
+        painter.circle_filled(center, r, with_alpha(color, (alpha / LAYERS).max(2)));
     }
 }
 
@@ -1020,6 +1358,7 @@ fn classic_ui_theme() -> &'static Theme {
             warning: parse(&colors.warning),
             error: parse(&colors.error),
             style: ThemeStyle::Standard,
+            preset: ThemePreset::Classic,
         }
     });
     &CLASSIC
@@ -1256,84 +1595,6 @@ pub fn format_bytes(bytes: u64) -> String {
     }
 }
 
-/// Validate a hex color string for theme color fields.
-pub fn is_valid_hex_color(value: &str) -> bool {
-    parse_hex_color(value).is_some()
-}
-
-/// Validate every semantic color token in a theme.
-pub fn validate_core_theme(theme: &CoreTheme) -> Result<(), String> {
-    let colors = &theme.colors;
-    let fields: [(&str, &String); 15] = [
-        ("background", &colors.background),
-        ("sidebar", &colors.sidebar),
-        ("card", &colors.card),
-        ("elevated", &colors.elevated),
-        ("text", &colors.text),
-        ("text_secondary", &colors.text_secondary),
-        ("border", &colors.border),
-        ("accent_start", &colors.accent_start),
-        ("accent_end", &colors.accent_end),
-        ("hover", &colors.hover),
-        ("focus", &colors.focus),
-        ("selection", &colors.selection),
-        ("success", &colors.success),
-        ("warning", &colors.warning),
-        ("error", &colors.error),
-    ];
-    let invalid: Vec<&str> = fields
-        .iter()
-        .filter(|(_, value)| !is_valid_hex_color(value))
-        .map(|(name, _)| *name)
-        .collect();
-    if invalid.is_empty() {
-        Ok(())
-    } else {
-        Err(format!(
-            "invalid hex color for: {} (expected #rrggbb)",
-            invalid.join(", ")
-        ))
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct ThemeExport {
-    format: String,
-    version: u32,
-    theme: CoreTheme,
-}
-
-/// Serialize a theme into the `rosty-theme` JSON envelope (version 1).
-pub fn export_theme_json(theme: &CoreTheme) -> Result<String, String> {
-    validate_core_theme(theme)?;
-    serde_json::to_string_pretty(&ThemeExport {
-        format: THEME_FORMAT.to_string(),
-        version: THEME_VERSION,
-        theme: theme.clone(),
-    })
-    .map_err(|err| format!("could not serialize theme: {err}"))
-}
-
-/// Parse and validate a `rosty-theme` JSON document (version 1).
-pub fn import_theme_json(input: &str) -> Result<CoreTheme, String> {
-    let envelope: ThemeExport =
-        serde_json::from_str(input).map_err(|err| format!("invalid theme JSON: {err}"))?;
-    if envelope.format != THEME_FORMAT {
-        return Err(format!(
-            "unsupported theme format `{}` (expected `{THEME_FORMAT}`)",
-            envelope.format
-        ));
-    }
-    if envelope.version != THEME_VERSION {
-        return Err(format!(
-            "unsupported theme version {} (expected {THEME_VERSION})",
-            envelope.version
-        ));
-    }
-    validate_core_theme(&envelope.theme)?;
-    Ok(envelope.theme)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1501,7 +1762,7 @@ mod tests {
 
     #[test]
     fn styled_cards_and_backgrounds_render_headlessly() {
-        for id in ["classic", "frutiger_aero", "glass"] {
+        for id in PRESET_IDS {
             let ui_theme = Theme::from_core(&builtin(id).unwrap());
             let ctx = egui::Context::default();
             let mut output = ctx.run_ui(
@@ -1510,7 +1771,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    ui_theme.paint_page_background(ui);
+                    ui_theme.paint_background(ui, ui.max_rect());
                     ui_theme.paint_sidebar_background(ui);
                     ui_theme.card().show(ui, |ui| {
                         ui.label("styled card");
@@ -1518,6 +1779,11 @@ mod tests {
                     ui_theme.hover_card(ui, |ui| {
                         ui.label("hover card");
                     });
+                    let _ = ui_theme.button(ui, "Primary", true, true);
+                    let _ = ui_theme.button(ui, "Secondary", false, true);
+                    let _ = ui_theme.play_button(ui, "Play", true);
+                    let _ = ui_theme.nav_item(ui, "Home", true);
+                    let _ = ui_theme.icon_button(ui, "X", "Tooltip", true);
                 },
             );
             output.textures_delta.clear();
@@ -1525,25 +1791,41 @@ mod tests {
     }
 
     #[test]
-    fn theme_import_export_roundtrip() {
-        let mut theme = classic();
-        theme.id = "custom-roundtrip".to_string();
-        theme.name = "Roundtrip".to_string();
-        theme.preset = None;
-        theme.colors.accent_start = "#123456".to_string();
-        theme.colors.accent_end = "#ABCDEF".to_string();
-
-        let json = export_theme_json(&theme).expect("export succeeds");
-        assert!(json.contains("\"format\": \"rosty-theme\""));
-        assert!(json.contains("\"version\": 1"));
-        let imported = import_theme_json(&json).expect("import succeeds");
-        assert_eq!(imported, theme);
-
-        let bad_format = json.replace("rosty-theme", "other-theme");
-        assert!(import_theme_json(&bad_format).is_err());
-        let bad_version = json.replace("\"version\": 1", "\"version\": 2");
-        assert!(import_theme_json(&bad_version).is_err());
-        let bad_color = json.replace("#123456", "not-hex");
-        assert!(import_theme_json(&bad_color).is_err());
+    fn every_preset_maps_to_distinct_identity() {
+        assert_eq!(builtin_themes().len(), 10);
+        let expected = [
+            ("classic", ThemePreset::Classic, ThemeStyle::Standard),
+            ("dracula", ThemePreset::Dracula, ThemeStyle::Standard),
+            ("tokyo_night", ThemePreset::TokyoNight, ThemeStyle::Standard),
+            (
+                "catppuccin_mocha",
+                ThemePreset::CatppuccinMocha,
+                ThemeStyle::Standard,
+            ),
+            ("nord", ThemePreset::Nord, ThemeStyle::Standard),
+            ("oceanic", ThemePreset::Oceanic, ThemeStyle::Standard),
+            ("ultraviolet", ThemePreset::Ultraviolet, ThemeStyle::Standard),
+            ("porcelain", ThemePreset::Porcelain, ThemeStyle::Standard),
+            (
+                "frutiger_aero",
+                ThemePreset::FrutigerAero,
+                ThemeStyle::FrutigerAero,
+            ),
+            ("glass", ThemePreset::Glass, ThemeStyle::Glass),
+        ];
+        let mut palettes = std::collections::HashSet::new();
+        for (id, preset, style) in expected {
+            let ui = Theme::from_core(&builtin(id).unwrap());
+            assert_eq!(ui.preset, preset, "preset mismatch for {id}");
+            assert_eq!(ui.style, style, "style mismatch for {id}");
+            assert!(
+                palettes.insert((ui.background, ui.accent_start, ui.accent_end)),
+                "preset {id} shares an identical palette identity"
+            );
+        }
+        assert_eq!(
+            Theme::from_core(&builtin("classic").unwrap()).background,
+            Color32::BLACK
+        );
     }
 }
