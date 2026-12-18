@@ -1,5 +1,7 @@
 # Rust
 target/
+target-win/
+dist/
 **/*.rs.bk
 Cargo.lock.orig
 
