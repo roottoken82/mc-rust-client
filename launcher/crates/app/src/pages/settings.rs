@@ -9,11 +9,11 @@ use egui::{
 };
 use platform::Paths;
 use rosty_core::model::JavaSource;
-use rosty_core::theme::{Theme as CoreTheme, ThemeColors, builtin_themes, classic};
+use rosty_core::theme::{Theme as CoreTheme, builtin_themes, classic};
 
-use crate::pages::{error_line, muted, page_header};
+use crate::pages::{muted, page_header};
 use crate::state::{AppState, DataDirPref, LauncherPrefs};
-use crate::theme::{Theme, export_theme_json, parse_hex_color};
+use crate::theme::Theme;
 use crate::ui::anim;
 
 pub fn show(ui: &mut Ui, state: &mut AppState) {
@@ -278,14 +278,13 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
 
 fn appearance_section(ui: &mut Ui, state: &mut AppState) {
     let theme = state.theme;
-    let tier = crate::ui::layout_tier(ui.ctx());
     theme.card().show(ui, |ui| {
         theme.section_heading(ui, "Appearance");
         ui.add_space(4.0);
         muted(
             ui,
             &theme,
-            "Pick a built-in or custom theme. Cards switch the launcher instantly; Save persists the active theme and writes it to the selected profile's sync payload.",
+            "Pick one of the 10 built-in themes. Cards switch the launcher instantly and the active theme is remembered.",
         );
         ui.add_space(8.0);
         ui.label(
@@ -296,10 +295,7 @@ fn appearance_section(ui: &mut Ui, state: &mut AppState) {
         );
         ui.add_space(4.0);
         let active_id = state.client_theme.id.clone();
-        let themes: Vec<CoreTheme> = builtin_themes()
-            .into_iter()
-            .chain(state.custom_themes.clone())
-            .collect();
+        let themes: Vec<CoreTheme> = builtin_themes();
         let mut selected: Option<CoreTheme> = None;
         crate::ui::card_grid(ui, 196.0, 5, &themes, |ui, _, candidate| {
             let is_active = candidate.id == active_id;
@@ -314,86 +310,18 @@ fn appearance_section(ui: &mut Ui, state: &mut AppState) {
         }
 
         ui.add_space(12.0);
-        theme.divider(ui);
-        ui.add_space(12.0);
-
         ui.horizontal_wrapped(|ui| {
+            theme.badge(ui, "Active theme", theme.accent_end);
             ui.label(
-                RichText::new("Edit active theme")
-                    .size(16.0)
+                RichText::new(state.client_theme.name.clone())
+                    .size(13.0)
                     .strong()
                     .color(theme.text),
             );
-            if state.client_theme.is_builtin() {
-                theme.badge(ui, "Built-in", theme.accent_end);
-            } else {
-                theme.badge(ui, "Custom", theme.success);
-            }
             if state.selected_profile.is_none() {
                 theme.badge(ui, "No profile selected", theme.text_secondary);
             } else if state.selected_profile().is_some_and(|p| p.locked) {
                 theme.badge(ui, "Profile locked", theme.warning);
-            }
-        });
-        muted(
-            ui,
-            &theme,
-            "Edit the name and semantic hex colors (#rrggbb). Saving edits made to a built-in creates a custom copy.",
-        );
-        ui.add_space(6.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Name").color(theme.text_secondary));
-            ui.add(
-                egui::TextEdit::singleline(&mut state.client_theme.name)
-                    .desired_width(300.0)
-                    .hint_text("Theme name"),
-            );
-        });
-        ui.add_space(4.0);
-        if tier >= crate::ui::LayoutTier::Medium && ui.available_width() >= 520.0 {
-            ui.columns(2, |columns| {
-                let colors = &mut state.client_theme.colors;
-                columns[0].with_layout(egui::Layout::top_down(Align::LEFT), |ui| {
-                    color_editors(ui, &theme, colors, true);
-                });
-                columns[1].with_layout(egui::Layout::top_down(Align::LEFT), |ui| {
-                    color_editors(ui, &theme, colors, false);
-                });
-            });
-        } else {
-            let colors = &mut state.client_theme.colors;
-            color_editors(ui, &theme, colors, true);
-            ui.add_space(4.0);
-            color_editors(ui, &theme, colors, false);
-        }
-        ui.add_space(6.0);
-        let (rect, _) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width().min(260.0), 6.0),
-            Sense::hover(),
-        );
-        theme.gradient_rect(ui.painter(), rect, 3.0);
-        ui.add_space(8.0);
-        ui.horizontal_wrapped(|ui| {
-            if theme.button(ui, "Create custom theme", false, true).clicked() {
-                state.create_custom_theme();
-                state.notify_success(
-                    "Custom theme created",
-                    Some("Edit the name and colors, then Save to keep it.".to_string()),
-                );
-            }
-            if theme.button(ui, "Save theme", true, true).clicked() {
-                let has_profile = state.selected_profile.is_some();
-                match state.save_theme() {
-                    Ok(()) => state.notify_success(
-                        "Theme saved",
-                        Some(if has_profile {
-                            "Persisted and synced to the active profile".to_string()
-                        } else {
-                            "Active theme persisted".to_string()
-                        }),
-                    ),
-                    Err(err) => state.notify_error("Could not save theme", err),
-                }
             }
             if theme.button(ui, "Reset to Classic", false, true).clicked() {
                 match state.select_theme(classic()) {
@@ -402,81 +330,7 @@ fn appearance_section(ui: &mut Ui, state: &mut AppState) {
                 }
             }
         });
-        ui.add_space(10.0);
-        theme.divider(ui);
-        ui.add_space(10.0);
-        ui.label(
-            RichText::new("Import / export theme JSON")
-                .size(14.0)
-                .strong()
-                .color(theme.text),
-        );
-        muted(
-            ui,
-            &theme,
-            "Format `rosty-theme`, version 1. Imported themes are added to custom themes.",
-        );
-        ui.add(
-            egui::TextEdit::multiline(&mut state.theme_io)
-                .desired_width(f32::INFINITY)
-                .desired_rows(4)
-                .hint_text(r#"{"format":"rosty-theme","version":1,"theme":{...}}"#),
-        );
-        ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            if theme.button(ui, "Export JSON", false, true).clicked() {
-                match export_theme_json(&state.client_theme) {
-                    Ok(json) => {
-                        state.theme_io = json.clone();
-                        ui.ctx().copy_text(json);
-                        state.notify_success(
-                            "Theme exported",
-                            Some("JSON written to the field and clipboard".to_string()),
-                        );
-                    }
-                    Err(err) => state.notify_error("Could not export theme", err),
-                }
-            }
-            if theme.button(ui, "Import JSON", true, true).clicked() {
-                let json = state.theme_io.clone();
-                if json.trim().is_empty() {
-                    state.notify_error(
-                        "Nothing to import",
-                        "Paste a rosty-theme JSON document first.",
-                    );
-                } else {
-                    match state.import_theme(&json) {
-                        Ok(()) => state.notify_success(
-                            "Theme imported",
-                            Some("Added to custom themes and activated".to_string()),
-                        ),
-                        Err(err) => state.notify_error("Could not import theme", err),
-                    }
-                }
-            }
-        });
     });
-}
-
-fn color_editors(ui: &mut Ui, theme: &Theme, colors: &mut ThemeColors, left: bool) {
-    if left {
-        color_edit(ui, theme, "Background", &mut colors.background);
-        color_edit(ui, theme, "Sidebar", &mut colors.sidebar);
-        color_edit(ui, theme, "Card", &mut colors.card);
-        color_edit(ui, theme, "Elevated", &mut colors.elevated);
-        color_edit(ui, theme, "Text", &mut colors.text);
-        color_edit(ui, theme, "Text secondary", &mut colors.text_secondary);
-        color_edit(ui, theme, "Border", &mut colors.border);
-        color_edit(ui, theme, "Accent start", &mut colors.accent_start);
-    } else {
-        color_edit(ui, theme, "Accent end", &mut colors.accent_end);
-        color_edit(ui, theme, "Hover", &mut colors.hover);
-        color_edit(ui, theme, "Focus", &mut colors.focus);
-        color_edit(ui, theme, "Selection", &mut colors.selection);
-        color_edit(ui, theme, "Success", &mut colors.success);
-        color_edit(ui, theme, "Warning", &mut colors.warning);
-        color_edit(ui, theme, "Error", &mut colors.error);
-    }
 }
 
 fn theme_preview_card(
@@ -532,15 +386,9 @@ fn theme_preview_card(
                                         .color(preview.selection_text()),
                                 );
                             });
-                    } else if candidate.is_builtin() {
-                        ui.label(
-                            RichText::new("Built-in")
-                                .size(10.0)
-                                .color(preview.text_secondary),
-                        );
                     } else {
                         ui.label(
-                            RichText::new("Custom")
+                            RichText::new("Built-in")
                                 .size(10.0)
                                 .color(preview.text_secondary),
                         );
@@ -634,29 +482,6 @@ fn theme_preview_card(
         );
     }
     response.on_hover_cursor(CursorIcon::PointingHand)
-}
-
-fn color_edit(ui: &mut Ui, theme: &Theme, label: &str, value: &mut String) {
-    ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new(label).size(12.0).color(theme.text_secondary));
-        ui.add(
-            egui::TextEdit::singleline(value)
-                .desired_width(110.0)
-                .hint_text("#rrggbb"),
-        );
-        if let Some(color) = parse_hex_color(value) {
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), Sense::hover());
-            ui.painter().rect_filled(rect, CornerRadius::same(4), color);
-            ui.painter().rect_stroke(
-                rect,
-                CornerRadius::same(4),
-                Stroke::new(1.0, theme.border_color),
-                StrokeKind::Inside,
-            );
-        } else {
-            error_line(ui, theme, "invalid hex");
-        }
-    });
 }
 
 fn list_managed_runtimes(paths: &Paths) -> Vec<PathBuf> {
