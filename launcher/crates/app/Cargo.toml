@@ -3,6 +3,7 @@ name = "app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+build = "build.rs"
 
 [[bin]]
 name = "rosty"
@@ -31,3 +32,6 @@ eframe = "0.38"
 egui = "0.38"
 image = { version = "0.25", default-features = false, features = ["png"] }
 reqwest = { workspace = true }
+
+[build-dependencies]
+serde_json = { workspace = true }

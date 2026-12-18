@@ -7,12 +7,13 @@ pub mod skin_render;
 pub mod skins;
 pub mod state;
 pub mod theme;
+pub mod theme_assets;
 pub mod ui;
 pub mod window_state;
 
 use std::time::{Duration, Instant};
 
-use state::AppState;
+use state::{AppState, Page};
 
 /// eframe application shell owning the UI state and tokio runtime.
 pub struct RostyApp {
@@ -20,6 +21,7 @@ pub struct RostyApp {
     _runtime: tokio::runtime::Runtime,
     applied_theme: theme::Theme,
     applied_reduced: Option<bool>,
+    background_cache: theme_assets::BackgroundCache,
     window_geometry: window_state::WindowState,
     window_dirty: bool,
     window_changed_at: Instant,
@@ -40,6 +42,7 @@ impl RostyApp {
             _runtime: runtime,
             applied_theme,
             applied_reduced: Some(reduced),
+            background_cache: theme_assets::BackgroundCache::default(),
             window_geometry: window_state::load().unwrap_or_default(),
             window_dirty: false,
             window_changed_at: Instant::now(),
@@ -92,11 +95,26 @@ impl eframe::App for RostyApp {
                 theme.paint_sidebar_background(ui);
                 pages::sidebar(ui, &mut self.state, sidebar_width, auto_collapsed);
             });
+        let state = &mut self.state;
+        let background_cache = &mut self.background_cache;
         egui::CentralPanel::default()
             .frame(theme.page_frame())
             .show(ui, |ui| {
-                theme.paint_background(ui, ui.max_rect());
-                pages::route(ui, &mut self.state);
+                let panel_rect = ui.max_rect().expand(f32::from(theme::PAGE_MARGIN));
+                if state.active_page == Page::Home {
+                    theme.paint_background(ui, panel_rect);
+                    theme_assets::paint_home_background(
+                        ui.ctx(),
+                        background_cache,
+                        &theme,
+                        ui.painter(),
+                        panel_rect,
+                    );
+                    theme.paint_home_background_overlay(ui.painter(), panel_rect);
+                } else {
+                    theme.paint_background(ui, ui.max_rect());
+                }
+                pages::route(ui, state);
             });
         ui::toast::show(ui.ctx(), &mut self.state);
     }
