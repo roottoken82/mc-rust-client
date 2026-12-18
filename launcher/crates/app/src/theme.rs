@@ -396,7 +396,8 @@ impl Theme {
         }
         match self.preset {
             ThemePreset::Classic => {
-                ui.painter().rect_filled(rect, CornerRadius::ZERO, self.background);
+                ui.painter()
+                    .rect_filled(rect, CornerRadius::ZERO, self.background);
             }
             ThemePreset::FrutigerAero => self.paint_aero_background(ui, rect),
             ThemePreset::Glass => self.paint_glass_background(ui, rect),
@@ -470,10 +471,7 @@ impl Theme {
         let meadow_height = (rect.height() * 0.20)
             .clamp(64.0, 170.0)
             .min(rect.height() * 0.45);
-        let meadow = Rect::from_min_max(
-            pos2(rect.left(), rect.bottom() - meadow_height),
-            rect.max,
-        );
+        let meadow = Rect::from_min_max(pos2(rect.left(), rect.bottom() - meadow_height), rect.max);
         let meadow_top = mix(self.success, self.elevated, 0.48);
         let meadow_bottom = mix(self.success, self.background, 0.18);
         painter.add(vertical_gradient_shape(meadow, meadow_top, meadow_bottom));
@@ -567,10 +565,8 @@ impl Theme {
                 let bottom = mix(self.sidebar, self.elevated, 0.55);
                 painter.add(vertical_gradient_shape(rect, top, bottom));
                 let band_height = (rect.height() * 0.12).clamp(30.0, 100.0).min(rect.height());
-                let band = Rect::from_min_max(
-                    pos2(rect.left(), rect.bottom() - band_height),
-                    rect.max,
-                );
+                let band =
+                    Rect::from_min_max(pos2(rect.left(), rect.bottom() - band_height), rect.max);
                 painter.add(vertical_gradient_shape(
                     band,
                     with_alpha(mix(self.success, self.elevated, 0.50), 170),
@@ -874,14 +870,10 @@ impl Theme {
             );
         } else {
             let (base_bg, hover_bg) = match self.style {
-                ThemeStyle::Glass => (
-                    with_alpha(self.card_bg, 170),
-                    with_alpha(self.hover, 205),
-                ),
-                ThemeStyle::FrutigerAero => (
-                    with_alpha(self.card_bg, 225),
-                    with_alpha(self.hover, 235),
-                ),
+                ThemeStyle::Glass => (with_alpha(self.card_bg, 170), with_alpha(self.hover, 205)),
+                ThemeStyle::FrutigerAero => {
+                    (with_alpha(self.card_bg, 225), with_alpha(self.hover, 235))
+                }
                 ThemeStyle::Standard => (self.card_bg, self.hover),
             };
             let bg = if !enabled {
@@ -1804,7 +1796,11 @@ mod tests {
             ),
             ("nord", ThemePreset::Nord, ThemeStyle::Standard),
             ("oceanic", ThemePreset::Oceanic, ThemeStyle::Standard),
-            ("ultraviolet", ThemePreset::Ultraviolet, ThemeStyle::Standard),
+            (
+                "ultraviolet",
+                ThemePreset::Ultraviolet,
+                ThemeStyle::Standard,
+            ),
             ("porcelain", ThemePreset::Porcelain, ThemeStyle::Standard),
             (
                 "frutiger_aero",

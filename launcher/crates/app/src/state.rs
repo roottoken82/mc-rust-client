@@ -1857,7 +1857,10 @@ impl AppState {
         self.client_theme = resolved;
         self.theme = Theme::from_core(&self.client_theme);
         self.persist_theme_settings(&self.client_theme.id)?;
-        if self.selected_profile().is_some_and(|profile| !profile.locked) {
+        if self
+            .selected_profile()
+            .is_some_and(|profile| !profile.locked)
+        {
             let active = self.client_theme.clone();
             self.save_client_theme(&active)?;
         }
