@@ -9,6 +9,7 @@
 param(
     [switch]$Debug,
     [switch]$Test,
+    [switch]$Clean,
     [switch]$Help
 )
 
@@ -24,6 +25,7 @@ $ExitNetwork = 4
 
 $DebugMode = [bool]$Debug
 $RunTests = [bool]$Test
+$CleanMode = [bool]$Clean
 
 function Write-Step {
     param([string]$Message)
@@ -49,6 +51,8 @@ function Write-Usage {
         "           debug variant; these are the same distribution jars).",
         "  -Test    Run 'cargo test --workspace' and '.\gradlew.bat :common:test' before",
         "           building; any test failure aborts with exit code 1.",
+        "  -Clean   Remove launcher\target\ first (clears stale artifacts from a",
+        "           Linux build sharing this directory; fixes mixed '/' and '\' path errors).",
         "  -Help    Show this help and exit.",
         "",
         "Default: release Rust build, release mod jars, no tests.",
@@ -501,6 +505,15 @@ if (-not $jdk.Success) {
 $env:JAVA_HOME = $jdk.Home
 $env:Path = (Join-Path $jdk.Home "bin") + ";" + $env:Path
 Write-Host ("JDK: using " + $jdk.Home + " (" + $jdk.Version + ")")
+
+# --- Clean (stale cross-OS artifacts) ----------------------------------------
+if ($CleanMode) {
+    Write-Step "Cleaning launcher\target"
+    $targetDir = Join-Path $LauncherDir "target"
+    if (Test-Path -LiteralPath $targetDir -PathType Container) {
+        Remove-Item -LiteralPath $targetDir -Recurse -Force
+    }
+}
 
 # --- Tests (before build) ----------------------------------------------------
 if ($RunTests) {
