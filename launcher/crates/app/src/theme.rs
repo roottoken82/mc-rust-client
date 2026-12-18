@@ -18,6 +18,15 @@ use rosty_core::theme::{self as core_theme, Theme as CoreTheme};
 
 use crate::ui::anim;
 
+/// Inner padding of the central content panel.
+pub const PAGE_MARGIN: i8 = 16;
+/// Opacity of the footer scrim painted over decorative sidebar bands.
+pub const SIDEBAR_FOOTER_SCRIM_ALPHA: u8 = 238;
+/// Legibility overlay opacity at the top of the Home background image.
+pub const HOME_OVERLAY_TOP_ALPHA: u8 = 205;
+/// Legibility overlay opacity at the bottom of the Home background image.
+pub const HOME_OVERLAY_BOTTOM_ALPHA: u8 = 240;
+
 /// Per-preset visual treatment layered on top of the semantic color tokens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ThemeStyle {
@@ -32,7 +41,7 @@ pub enum ThemeStyle {
 }
 
 /// Built-in preset identity driving per-theme procedural backgrounds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum ThemePreset {
     #[default]
     Classic,
@@ -137,23 +146,92 @@ impl Theme {
             _ => ThemeStyle::Standard,
         };
         // Rendered secondary text must remain readable on every theme surface
+        // (including painted sidebar gradients and the scrimmed Aero footer)
         // without mutating the user-specified palette tokens.
-        resolved.text_secondary = ensure_surface_contrast(
-            resolved.text_secondary,
-            &[
-                resolved.background,
-                resolved.sidebar,
-                resolved.card_bg,
-                resolved.elevated,
-            ],
-            MIN_TEXT_CONTRAST,
-        );
+        let surfaces = resolved.secondary_contrast_surfaces();
+        resolved.text_secondary =
+            ensure_surface_contrast(resolved.text_secondary, &surfaces, MIN_TEXT_CONTRAST);
         resolved
     }
 
     /// Semantic border token.
     pub fn border(&self) -> Color32 {
         self.border_color
+    }
+
+    fn sidebar_background_gradient(&self) -> (Color32, Color32) {
+        match self.preset {
+            ThemePreset::Classic => (self.sidebar, self.sidebar),
+            ThemePreset::FrutigerAero => (
+                mix(self.sidebar, self.accent_start, 0.20),
+                mix(self.sidebar, self.elevated, 0.55),
+            ),
+            ThemePreset::Glass => (
+                mix(self.sidebar, self.accent_start, 0.12),
+                mix(self.sidebar, self.background, 0.45),
+            ),
+            _ => (
+                mix(self.sidebar, self.accent_start, 0.05),
+                mix(self.sidebar, self.background, 0.45),
+            ),
+        }
+    }
+
+    fn aero_meadow_colors(&self) -> (Color32, Color32) {
+        (
+            mix(self.success, self.elevated, 0.50),
+            mix(self.success, self.background, 0.25),
+        )
+    }
+
+    /// Scrim painted over the Aero sidebar meadow band so footer text stays
+    /// legible over the decorative green gradient.
+    pub fn sidebar_footer_scrim(&self) -> Color32 {
+        with_alpha(self.card_bg, SIDEBAR_FOOTER_SCRIM_ALPHA)
+    }
+
+    /// Every rendered background surface on which secondary text can appear,
+    /// used both for contrast correction at resolve time and verification.
+    fn secondary_contrast_surfaces(&self) -> Vec<Color32> {
+        let mut surfaces = vec![self.background, self.sidebar, self.card_bg, self.elevated];
+        let (sidebar_top, sidebar_bottom) = self.sidebar_background_gradient();
+        surfaces.push(sidebar_top);
+        surfaces.push(sidebar_bottom);
+        if self.preset == ThemePreset::Glass {
+            surfaces.push(composite_over(with_alpha(Color32::WHITE, 14), sidebar_top));
+        }
+        if self.preset == ThemePreset::FrutigerAero {
+            let scrim = self.sidebar_footer_scrim();
+            let (meadow_top, meadow_bottom) = self.aero_meadow_colors();
+            for base in [sidebar_top, sidebar_bottom] {
+                for (meadow, alpha) in [(meadow_top, 170u8), (meadow_bottom, 210u8)] {
+                    let band = composite_over(with_alpha(meadow, alpha), base);
+                    surfaces.push(composite_over(scrim, band));
+                }
+            }
+        }
+        surfaces
+    }
+
+    /// Overlay colors drawn over the active theme's Home background image.
+    pub fn home_overlay_colors(&self) -> (Color32, Color32) {
+        (
+            with_alpha(self.card_bg, HOME_OVERLAY_TOP_ALPHA),
+            with_alpha(
+                mix(self.card_bg, self.background, 0.5),
+                HOME_OVERLAY_BOTTOM_ALPHA,
+            ),
+        )
+    }
+
+    /// Paint the legibility overlay over the Home background image using the
+    /// theme's own `card_bg`/`background` tokens at reduced alpha.
+    pub fn paint_home_background_overlay(&self, painter: &Painter, rect: Rect) {
+        if rect.width() <= 0.0 || rect.height() <= 0.0 {
+            return;
+        }
+        let (top, bottom) = self.home_overlay_colors();
+        painter.add(vertical_gradient_shape(rect, top, bottom));
     }
 
     /// Primary button hover derived from the accent gradient.
@@ -561,21 +639,24 @@ impl Theme {
                 painter.rect_filled(rect, CornerRadius::ZERO, self.sidebar);
             }
             ThemePreset::FrutigerAero => {
-                let top = mix(self.sidebar, self.accent_start, 0.20);
-                let bottom = mix(self.sidebar, self.elevated, 0.55);
+                let (top, bottom) = self.sidebar_background_gradient();
                 painter.add(vertical_gradient_shape(rect, top, bottom));
-                let band_height = (rect.height() * 0.12).clamp(30.0, 100.0).min(rect.height());
+                let band_height = self.aero_meadow_band_height(rect.height());
                 let band =
                     Rect::from_min_max(pos2(rect.left(), rect.bottom() - band_height), rect.max);
+                let (meadow_top, meadow_bottom) = self.aero_meadow_colors();
                 painter.add(vertical_gradient_shape(
                     band,
-                    with_alpha(mix(self.success, self.elevated, 0.50), 170),
-                    with_alpha(mix(self.success, self.background, 0.25), 210),
+                    with_alpha(meadow_top, 170),
+                    with_alpha(meadow_bottom, 210),
                 ));
+                let horizon = Rect::from_min_size(band.min, vec2(band.width(), 1.5));
+                painter.rect_filled(horizon, CornerRadius::ZERO, with_alpha(Color32::WHITE, 96));
+                // Keep the footer legible over the meadow band (bug #6).
+                painter.rect_filled(band, CornerRadius::ZERO, self.sidebar_footer_scrim());
             }
             ThemePreset::Glass => {
-                let top = mix(self.sidebar, self.accent_start, 0.12);
-                let bottom = mix(self.sidebar, self.background, 0.45);
+                let (top, bottom) = self.sidebar_background_gradient();
                 painter.add(vertical_gradient_shape(rect, top, bottom));
                 let sheen_height = (rect.height() * 0.18).clamp(30.0, 120.0).min(rect.height());
                 let sheen = Rect::from_min_size(rect.min, vec2(rect.width(), sheen_height));
@@ -586,11 +667,16 @@ impl Theme {
                 ));
             }
             _ => {
-                let top = mix(self.sidebar, self.accent_start, 0.05);
-                let bottom = mix(self.sidebar, self.background, 0.45);
+                let (top, bottom) = self.sidebar_background_gradient();
                 painter.add(vertical_gradient_shape(rect, top, bottom));
             }
         }
+    }
+
+    fn aero_meadow_band_height(&self, sidebar_height: f32) -> f32 {
+        (sidebar_height * 0.12)
+            .clamp(30.0, 100.0)
+            .min(sidebar_height)
     }
 
     /// Card container that scales up subtly while the pointer is over it.
@@ -677,7 +763,7 @@ impl Theme {
     pub fn page_frame(&self) -> Frame {
         Frame::new()
             .fill(self.background)
-            .inner_margin(Margin::same(16))
+            .inner_margin(Margin::same(PAGE_MARGIN))
     }
 
     /// Accent strip used beside the wordmark.
@@ -1542,6 +1628,22 @@ pub fn with_alpha(color: Color32, alpha: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
 }
 
+/// Composite a (possibly translucent) `src` over an opaque `dst`, matching
+/// egui's premultiplied-alpha framebuffer blend.
+fn composite_over(src: Color32, dst: Color32) -> Color32 {
+    let inverse = 1.0 - f32::from(src.a()) / 255.0;
+    let blend = |over: u8, under: u8| {
+        (f32::from(over) + f32::from(under) * inverse)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    Color32::from_rgb(
+        blend(src.r(), dst.r()),
+        blend(src.g(), dst.g()),
+        blend(src.b(), dst.b()),
+    )
+}
+
 /// Linearly blend two palette colors.
 pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
@@ -1750,6 +1852,84 @@ mod tests {
         assert!(contrast_ratio(porcelain.accent_text(), porcelain.accent_end) >= 4.5);
         assert!(contrast_ratio(classic.selection_text(), classic.selection) >= 4.5);
         assert!(contrast_ratio(porcelain.selection_text(), porcelain.selection) >= 4.5);
+    }
+
+    #[test]
+    fn secondary_text_meets_wcag_on_painted_sidebar_and_footer_backgrounds() {
+        for id in PRESET_IDS {
+            let theme = Theme::from_core(&builtin(id).expect("builtin preset"));
+            let surfaces = theme.secondary_contrast_surfaces();
+            let min_ratio = surfaces
+                .iter()
+                .map(|surface| contrast_ratio(theme.text_secondary, *surface))
+                .fold(f32::INFINITY, f32::min);
+            assert!(
+                min_ratio >= MIN_TEXT_CONTRAST,
+                "theme `{id}` secondary text contrast {min_ratio:.2} below {MIN_TEXT_CONTRAST} on a painted sidebar surface"
+            );
+        }
+
+        // Bug #6: Frutiger Aero footer text over the scrimmed meadow band.
+        let aero = Theme::from_core(&builtin("frutiger_aero").expect("aero preset"));
+        let (sidebar_top, sidebar_bottom) = aero.sidebar_background_gradient();
+        let (meadow_top, meadow_bottom) = aero.aero_meadow_colors();
+        let scrim = aero.sidebar_footer_scrim();
+        let mut aero_footer_min = f32::INFINITY;
+        for base in [
+            sidebar_top,
+            sidebar_bottom,
+            mix(sidebar_top, sidebar_bottom, 0.5),
+        ] {
+            for (meadow, alpha) in [(meadow_top, 170u8), (meadow_bottom, 210u8)] {
+                let band = composite_over(with_alpha(meadow, alpha), base);
+                let footer = composite_over(scrim, band);
+                aero_footer_min = aero_footer_min.min(contrast_ratio(aero.text_secondary, footer));
+            }
+        }
+        assert!(
+            aero_footer_min >= MIN_TEXT_CONTRAST,
+            "Frutiger Aero footer contrast {aero_footer_min:.2} below {MIN_TEXT_CONTRAST}"
+        );
+
+        // Light-theme check: Porcelain secondary text on the painted sidebar gradient.
+        let porcelain = Theme::from_core(&builtin("porcelain").expect("porcelain preset"));
+        let (top, bottom) = porcelain.sidebar_background_gradient();
+        let porcelain_min = [top, bottom, mix(top, bottom, 0.5)]
+            .iter()
+            .map(|surface| contrast_ratio(porcelain.text_secondary, *surface))
+            .fold(f32::INFINITY, f32::min);
+        assert!(
+            porcelain_min >= MIN_TEXT_CONTRAST,
+            "Porcelain secondary sidebar contrast {porcelain_min:.2} below {MIN_TEXT_CONTRAST}"
+        );
+    }
+
+    #[test]
+    fn home_overlay_uses_theme_palette_at_reduced_alpha() {
+        for id in PRESET_IDS {
+            let theme = Theme::from_core(&builtin(id).expect("builtin preset"));
+            let (top, bottom) = theme.home_overlay_colors();
+            assert!(top.a() > 0 && top.a() < 255);
+            assert!(bottom.a() > 0 && bottom.a() < 255);
+            let close = |a: u8, b: u8| a.abs_diff(b) <= 1;
+            let top_rgb = top.to_srgba_unmultiplied();
+            assert!(
+                close(top_rgb[0], theme.card_bg.r())
+                    && close(top_rgb[1], theme.card_bg.g())
+                    && close(top_rgb[2], theme.card_bg.b()),
+                "overlay top must use theme card_bg for `{id}`"
+            );
+            let expected_bottom = mix(theme.card_bg, theme.background, 0.5);
+            let bottom_rgb = bottom.to_srgba_unmultiplied();
+            assert!(
+                close(bottom_rgb[0], expected_bottom.r())
+                    && close(bottom_rgb[1], expected_bottom.g())
+                    && close(bottom_rgb[2], expected_bottom.b()),
+                "overlay bottom must use theme card_bg/background mix for `{id}`"
+            );
+            assert_ne!(top.a(), 255, "overlay must stay translucent for `{id}`");
+            assert_ne!(bottom.a(), 255, "overlay must stay translucent for `{id}`");
+        }
     }
 
     #[test]

@@ -1,0 +1,52 @@
+{
+  "classic": {
+    "background": "backgrounds/classic.png",
+    "accent_gradient": ["#F01425", "#FF7A18"],
+    "font_weight": "bold"
+  },
+  "dracula": {
+    "background": "backgrounds/dracula.png",
+    "accent_gradient": ["#BD93F9", "#FF79C6"],
+    "font_weight": "regular"
+  },
+  "tokyo_night": {
+    "background": "backgrounds/tokyo-night.png",
+    "accent_gradient": ["#7AA2F7", "#BB9AF7"],
+    "font_weight": "bold"
+  },
+  "catppuccin_mocha": {
+    "background": "backgrounds/catppuccin-mocha.png",
+    "accent_gradient": ["#CBA6F7", "#F5C2E7"],
+    "font_weight": "regular"
+  },
+  "nord": {
+    "background": "backgrounds/nord.png",
+    "accent_gradient": ["#88C0D0", "#81A1C1"],
+    "font_weight": "light"
+  },
+  "oceanic": {
+    "background": "backgrounds/oceanic.png",
+    "accent_gradient": ["#00C2C7", "#3A82FF"],
+    "font_weight": "regular"
+  },
+  "ultraviolet": {
+    "background": "backgrounds/ultraviolet.png",
+    "accent_gradient": ["#8B5CF6", "#D946EF"],
+    "font_weight": "bold"
+  },
+  "porcelain": {
+    "background": "backgrounds/porcelain.png",
+    "accent_gradient": ["#C54B32", "#EA7635"],
+    "font_weight": "light"
+  },
+  "frutiger_aero": {
+    "background": "backgrounds/frutiger-aero.png",
+    "accent_gradient": ["#3FA9F5", "#7FE0C3"],
+    "font_weight": "bold"
+  },
+  "glass": {
+    "background": "backgrounds/glass.png",
+    "accent_gradient": ["#5EEAD4", "#818CF8"],
+    "font_weight": "light"
+  }
+}
