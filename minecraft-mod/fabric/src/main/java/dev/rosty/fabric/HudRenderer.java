@@ -1,11 +1,14 @@
 package dev.rosty.fabric;
 
+import dev.rosty.sync.FeatureState;
 import dev.rosty.sync.HudElement;
 import dev.rosty.sync.Ids;
 import dev.rosty.sync.Rgba;
 import dev.rosty.sync.Theme;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import net.minecraft.client.MinecraftClient;
@@ -13,14 +16,18 @@ import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.network.ClientPlayNetworkHandler;
 import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.client.network.PlayerListEntry;
+import net.minecraft.client.network.ServerInfo;
 import net.minecraft.client.render.RenderTickCounter;
 import net.minecraft.client.util.math.MatrixStack;
+import net.minecraft.entity.effect.StatusEffectInstance;
+import net.minecraft.entity.player.PlayerInventory;
+import net.minecraft.item.ItemStack;
 
 /**
- * HUD renderer for the Fabric client. Renders every configured element and
- * supplies live values for FPS, coords, ping, CPS, clock, memory, speed,
- * direction and session playtime. Remaining ids show an honest
- * "not implemented" marker.
+ * HUD renderer for the Fabric client. Renders every configured element with
+ * live values: FPS, ping, coords, compass, clock, playtime, keystrokes, CPS,
+ * enabled modules, potions, armor durability, item counter, inventory preview,
+ * direction, speed, memory, server and crosshair.
  */
 public final class HudRenderer {
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss");
@@ -52,7 +59,7 @@ public final class HudRenderer {
 
     public String contentFor(MinecraftClient client, String id) {
         if (client == null) {
-            return "not implemented";
+            return "";
         }
         ClientPlayerEntity player = client.player;
         return switch (id) {
@@ -92,11 +99,32 @@ public final class HudRenderer {
                 double bps = Math.sqrt(vx * vx + vz * vz) * 20.0;
                 yield String.format(Locale.ROOT, "Speed %.1f b/s", bps);
             }
+            case Ids.Hud.COMPASS -> player == null
+                    ? "Compass -"
+                    : compassText(player.getYaw());
+            case Ids.Hud.KEYSTROKES -> String.format(
+                    Locale.ROOT,
+                    "Keys W:%s A:%s S:%s D:%s Space:%s Shift:%s Sprint:%s",
+                    onOff(client.options.forwardKey.isPressed()),
+                    onOff(client.options.leftKey.isPressed()),
+                    onOff(client.options.backKey.isPressed()),
+                    onOff(client.options.rightKey.isPressed()),
+                    onOff(client.options.jumpKey.isPressed()),
+                    onOff(client.options.sneakKey.isPressed()),
+                    onOff(client.options.sprintKey.isPressed())
+            );
+            case Ids.Hud.MODULES -> modulesText();
+            case Ids.Hud.POTIONS -> potionsText(player);
+            case Ids.Hud.ARMOR -> armorText(player);
+            case Ids.Hud.ITEM_COUNTER -> itemCounterText(player);
+            case Ids.Hud.INVENTORY_PREVIEW -> "Inv";
             case Ids.Hud.DIRECTION -> player == null
                     ? "Dir -"
                     : "Dir " + player.getHorizontalFacing().asString().toUpperCase(Locale.ROOT);
             case Ids.Hud.PLAYTIME -> "Playtime " + formatPlaytime(mod.sessionSeconds());
-            default -> id + ": not implemented";
+            case Ids.Hud.SERVER -> serverText(client);
+            case Ids.Hud.CROSSHAIR -> "";
+            default -> "";
         };
     }
 
@@ -105,6 +133,137 @@ public final class HudRenderer {
         long m = (seconds % 3600) / 60;
         long s = seconds % 60;
         return String.format(Locale.ROOT, "%02d:%02d:%02d", h, m, s);
+    }
+
+    private static String compassText(float yaw) {
+        int degrees = Math.floorMod(Math.round(yaw), 360);
+        String[] directions = {"S", "SE", "E", "NE", "N", "NW", "W", "SW"};
+        int index = Math.floorMod((degrees + 22) / 45, directions.length);
+        return String.format(Locale.ROOT, "%s %d°", directions[index], degrees);
+    }
+
+    private static String onOff(boolean state) {
+        return state ? "on" : "-";
+    }
+
+    private static String featureName(String id) {
+        return switch (id) {
+            case Ids.Feature.ZOOM -> "Zoom";
+            case Ids.Feature.CPS -> "CPS Counter";
+            case Ids.Feature.TOGGLE_SPRINT -> "Toggle Sprint";
+            case Ids.Feature.FULLBRIGHT -> "Fullbright";
+            case Ids.Feature.CLEAR_GLASS -> "Clear Glass";
+            default -> id;
+        };
+    }
+
+    private String modulesText() {
+        Map<String, FeatureState> features = mod.config().features();
+        List<String> order = new ArrayList<>(List.of(
+                Ids.Feature.ZOOM,
+                Ids.Feature.CPS,
+                Ids.Feature.TOGGLE_SPRINT,
+                Ids.Feature.FULLBRIGHT,
+                Ids.Feature.CLEAR_GLASS
+        ));
+        for (String id : features.keySet()) {
+            if (!order.contains(id)) {
+                order.add(id);
+            }
+        }
+        List<String> enabled = new ArrayList<>();
+        for (String id : order) {
+            FeatureState state = features.get(id);
+            if (state != null && state.enabled) {
+                enabled.add(featureName(id));
+            }
+        }
+        return enabled.isEmpty() ? "Modules -" : "Modules " + String.join(", ", enabled);
+    }
+
+    private static String potionsText(ClientPlayerEntity player) {
+        if (player == null) {
+            return "Potions -";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (StatusEffectInstance effect : player.getStatusEffects()) {
+            if (sb.length() > 0) {
+                sb.append(", ");
+            }
+            String name = effect.getEffectType().value().getName().getString();
+            sb.append(name).append(' ').append(effect.getAmplifier() + 1);
+        }
+        return sb.length() == 0 ? "Potions -" : "Potions " + sb;
+    }
+
+    private static String armorText(ClientPlayerEntity player) {
+        if (player == null) {
+            return "Armor -";
+        }
+        PlayerInventory inventory = player.getInventory();
+        int[] slotOrder = {3, 2, 1, 0};
+        String[] labels = {"Helmet", "Chestplate", "Leggings", "Boots"};
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < slotOrder.length; i++) {
+            ItemStack stack = inventory.armor.get(slotOrder[i]);
+            if (stack.isEmpty()) {
+                continue;
+            }
+            if (sb.length() > 0) {
+                sb.append(", ");
+            }
+            int max = stack.getMaxDamage();
+            int remaining = Math.max(0, max - stack.getDamage());
+            sb.append(labels[i]).append(' ').append(remaining);
+            if (max > 0) {
+                sb.append('/').append(max);
+            }
+        }
+        return sb.length() == 0 ? "Armor -" : "Armor " + sb;
+    }
+
+    private static String itemCounterText(ClientPlayerEntity player) {
+        if (player == null) {
+            return "Item -";
+        }
+        ItemStack held = player.getMainHandStack();
+        if (held.isEmpty()) {
+            return "Item -";
+        }
+        PlayerInventory inventory = player.getInventory();
+        int total = countMatching(inventory.main, held)
+                + countMatching(inventory.armor, held)
+                + countMatching(inventory.offHand, held);
+        return String.format(
+                Locale.ROOT,
+                "Item %s %d/%d",
+                held.getName().getString(),
+                held.getCount(),
+                total
+        );
+    }
+
+    private static int countMatching(Iterable<ItemStack> stacks, ItemStack target) {
+        int total = 0;
+        for (ItemStack stack : stacks) {
+            if (!stack.isEmpty() && stack.isOf(target.getItem())) {
+                total += stack.getCount();
+            }
+        }
+        return total;
+    }
+
+    private static String serverText(MinecraftClient client) {
+        ServerInfo server = client.getCurrentServerEntry();
+        if (server == null || server.address == null || server.address.isBlank()) {
+            return "Server -";
+        }
+        int players = 0;
+        ClientPlayNetworkHandler handler = client.getNetworkHandler();
+        if (handler != null) {
+            players = handler.getPlayerList().size();
+        }
+        return String.format(Locale.ROOT, "Server %s %d", server.address, players);
     }
 
     /** Screen-space geometry for one HUD element, scaled for GUI units. */
@@ -191,9 +350,21 @@ public final class HudRenderer {
             float alphaMul,
             boolean editor
     ) {
+        if (Ids.Hud.CROSSHAIR.equals(id)) {
+            Layout layout = computeLayout(client, element, "");
+            drawElementBackground(context, element, layout, alphaMul);
+            drawCrosshair(context, client, element, alphaMul);
+            return;
+        }
         String text = contentFor(client, id);
+        if (text.isEmpty()) {
+            return;
+        }
         Layout layout = computeLayout(client, element, text);
         drawWithLayout(context, client, element, layout, alphaMul);
+        if (Ids.Hud.INVENTORY_PREVIEW.equals(id)) {
+            drawInventoryGrid(context, client, element, layout, alphaMul);
+        }
     }
 
     public void drawPreview(
@@ -204,9 +375,21 @@ public final class HudRenderer {
             boolean selected
     ) {
         float alphaMul = element.enabled ? 1.0f : 0.4f;
-        String text = contentFor(client, id);
+        boolean crosshair = Ids.Hud.CROSSHAIR.equals(id);
+        String text = crosshair ? "" : contentFor(client, id);
+        if (text.isEmpty() && !crosshair) {
+            return;
+        }
         Layout layout = computeLayout(client, element, text);
-        drawWithLayout(context, client, element, layout, alphaMul);
+        if (crosshair) {
+            drawElementBackground(context, element, layout, alphaMul);
+            drawCrosshair(context, client, element, alphaMul);
+        } else {
+            drawWithLayout(context, client, element, layout, alphaMul);
+            if (Ids.Hud.INVENTORY_PREVIEW.equals(id)) {
+                drawInventoryGrid(context, client, element, layout, alphaMul);
+            }
+        }
         if (selected) {
             Theme theme = mod.config().theme();
             context.drawBorder(
@@ -219,6 +402,27 @@ public final class HudRenderer {
         }
     }
 
+    private void drawElementBackground(
+            DrawContext context,
+            HudElement element,
+            Layout layout,
+            float alphaMul
+    ) {
+        if (element.background == null || !element.background.enabled) {
+            return;
+        }
+        int x1 = Math.round(layout.boxX);
+        int y1 = Math.round(layout.boxY);
+        int x2 = Math.round(layout.boxX + layout.boxW);
+        int y2 = Math.round(layout.boxY + layout.boxH);
+        int bg = multiplyAlpha(element.background.color.argb(), alphaMul);
+        drawRoundedRect(context, x1, y1, x2, y2, element.background.radius, bg);
+        if (element.background.border) {
+            int border = multiplyAlpha(element.color.argb(), alphaMul);
+            context.drawBorder(x1, y1, Math.max(1, x2 - x1), Math.max(1, y2 - y1), border);
+        }
+    }
+
     private void drawWithLayout(
             DrawContext context,
             MinecraftClient client,
@@ -226,19 +430,7 @@ public final class HudRenderer {
             Layout layout,
             float alphaMul
     ) {
-        int x1 = Math.round(layout.boxX);
-        int y1 = Math.round(layout.boxY);
-        int x2 = Math.round(layout.boxX + layout.boxW);
-        int y2 = Math.round(layout.boxY + layout.boxH);
-        if (element.background != null && element.background.enabled) {
-            int bg = multiplyAlpha(element.background.color.argb(), alphaMul);
-            float radius = element.background.radius;
-            drawRoundedRect(context, x1, y1, x2, y2, radius, bg);
-            if (element.background.border) {
-                int border = multiplyAlpha(element.color.argb(), alphaMul);
-                context.drawBorder(x1, y1, Math.max(1, x2 - x1), Math.max(1, y2 - y1), border);
-            }
-        }
+        drawElementBackground(context, element, layout, alphaMul);
         int textColor = multiplyAlpha(element.color.argb(), alphaMul);
         MatrixStack matrices = context.getMatrices();
         matrices.push();
@@ -246,6 +438,92 @@ public final class HudRenderer {
         matrices.scale(layout.scale, layout.scale, 1.0f);
         context.drawText(client.textRenderer, layout.text, 0, 0, textColor, true);
         matrices.pop();
+    }
+
+    private void drawCrosshair(
+            DrawContext context,
+            MinecraftClient client,
+            HudElement element,
+            float alphaMul
+    ) {
+        int screenW = client.getWindow().getScaledWidth();
+        int screenH = client.getWindow().getScaledHeight();
+        int cx = Math.round(element.x * screenW);
+        int cy = Math.round(element.y * screenH);
+        float scale = Math.max(0.1f, element.scale);
+        int arm = Math.max(1, Math.round(4.0f * scale));
+        int gap = Math.max(1, Math.round(2.0f * scale));
+        int thickness = Math.max(1, Math.round(scale));
+        int half = thickness / 2;
+        int color = multiplyAlpha(element.color.argb(), alphaMul);
+        context.fill(cx - gap - arm, cy - half, cx - gap, cy - half + thickness, color);
+        context.fill(cx + gap, cy - half, cx + gap + arm, cy - half + thickness, color);
+        context.fill(cx - half, cy - gap - arm, cx - half + thickness, cy - gap, color);
+        context.fill(cx - half, cy + gap, cx - half + thickness, cy + gap + arm, color);
+    }
+
+    private void drawInventoryGrid(
+            DrawContext context,
+            MinecraftClient client,
+            HudElement element,
+            Layout layout,
+            float alphaMul
+    ) {
+        ClientPlayerEntity player = client.player;
+        PlayerInventory inventory = player == null ? null : player.getInventory();
+        int slotSize = 18;
+        int gridY = 11;
+        int slotBg = multiplyAlpha(
+                element.background != null && element.background.enabled
+                        ? element.background.color.argb()
+                        : 0x66000000,
+                alphaMul
+        );
+        int slotBorder = multiplyAlpha(element.color.argb(), alphaMul * 0.45f);
+        int activeBorder = multiplyAlpha(element.color.argb(), alphaMul);
+        MatrixStack matrices = context.getMatrices();
+        matrices.push();
+        matrices.translate(layout.textX, layout.textY, 0.0f);
+        matrices.scale(layout.scale, layout.scale, 1.0f);
+        for (int i = 0; i < 4; i++) {
+            ItemStack stack = inventory == null ? ItemStack.EMPTY : inventory.armor.get(3 - i);
+            drawInventorySlot(context, i * slotSize, gridY, slotSize, stack, slotBg, slotBorder, false, activeBorder);
+        }
+        int hotbarY = gridY + slotSize + 1;
+        int selected = inventory == null ? 0 : inventory.selectedSlot;
+        for (int i = 0; i < 9; i++) {
+            ItemStack stack = inventory == null ? ItemStack.EMPTY : inventory.main.get(i);
+            drawInventorySlot(
+                    context,
+                    i * slotSize,
+                    hotbarY,
+                    slotSize,
+                    stack,
+                    slotBg,
+                    slotBorder,
+                    i == selected,
+                    activeBorder
+            );
+        }
+        matrices.pop();
+    }
+
+    private static void drawInventorySlot(
+            DrawContext context,
+            int x,
+            int y,
+            int size,
+            ItemStack stack,
+            int background,
+            int border,
+            boolean active,
+            int activeBorder
+    ) {
+        drawRoundedRect(context, x, y, x + size, y + size, 2.0f, background);
+        context.drawBorder(x, y, size, size, active ? activeBorder : border);
+        if (stack != null && !stack.isEmpty()) {
+            context.drawItem(stack, x + 1, y + 1);
+        }
     }
 
     private static int multiplyAlpha(int argb, float mul) {
