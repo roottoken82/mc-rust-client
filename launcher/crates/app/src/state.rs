@@ -2880,8 +2880,13 @@ fn open_in_browser(url: &str) -> Result<(), String> {
     let mut command = {
         #[cfg(target_os = "windows")]
         {
-            let mut command = std::process::Command::new("cmd");
-            command.args(["/C", "start", "", url]);
+            // Use explorer.exe directly instead of `cmd /C start "" <url>`:
+            // cmd interprets `&` (and `%`) in the query string, truncating the
+            // authorize URL at the first `&` and dropping `scope`, etc.
+            // explorer receives the URL as a single argv element, so `&`/`%`
+            // are preserved verbatim.
+            let mut command = std::process::Command::new("explorer.exe");
+            command.arg(url);
             command
         }
         #[cfg(target_os = "macos")]
