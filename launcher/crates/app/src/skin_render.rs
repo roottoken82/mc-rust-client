@@ -739,9 +739,9 @@ impl StagePalette {
             ThemePreset::FrutigerAero => {
                 let warm = Color32::from_rgb(255, 241, 205);
                 let sky = Color32::from_rgb(186, 226, 248);
-                palette.backdrop_top = mix(mix(theme.elevated, sky, 0.45), theme.accent_start, 0.12);
-                palette.backdrop_bottom =
-                    mix(mix(theme.elevated, warm, 0.50), theme.success, 0.08);
+                palette.backdrop_top =
+                    mix(mix(theme.elevated, sky, 0.45), theme.accent_start, 0.12);
+                palette.backdrop_bottom = mix(mix(theme.elevated, warm, 0.50), theme.success, 0.08);
                 palette.glow = with_alpha(warm, 118);
                 palette.ground_top = with_alpha(mix(base, warm, 0.34), 225);
                 palette.ground_side = with_alpha(mix(base, warm, 0.46), 230);
@@ -1228,7 +1228,11 @@ fn render_model_into(
             .iter()
             .fold(Vec3::default(), |acc, p| acc.add(*p))
             .mul(0.25);
-        let view = Vec3::new(0.0 - center.x, 0.0 - center.y, camera_hi.distance - center.z);
+        let view = Vec3::new(
+            0.0 - center.x,
+            0.0 - center.y,
+            camera_hi.distance - center.z,
+        );
         if normal.dot(view) <= 0.0 {
             continue;
         }
@@ -1765,7 +1769,14 @@ mod tests {
         let part = |parts: &[Part], kind: PartKind| *parts.iter().find(|p| p.kind == kind).unwrap();
         let head = part(&classic, PartKind::Head);
         assert_eq!((head.w, head.h, head.d), (8.0, 8.0, 8.0));
-        assert_eq!((head.max.x - head.min.x, head.max.y - head.min.y, head.max.z - head.min.z), (8.0, 8.0, 8.0));
+        assert_eq!(
+            (
+                head.max.x - head.min.x,
+                head.max.y - head.min.y,
+                head.max.z - head.min.z
+            ),
+            (8.0, 8.0, 8.0)
+        );
         let body = part(&classic, PartKind::Torso);
         assert_eq!((body.w, body.h, body.d), (8.0, 12.0, 4.0));
         for kind in [PartKind::RightArm, PartKind::LeftArm] {
@@ -1889,7 +1900,10 @@ mod tests {
             .iter()
             .filter(|p| p[3] > 0 && p[3] < 255)
             .count();
-        assert!(partial > 20, "expected anti-aliased silhouette pixels, got {partial}");
+        assert!(
+            partial > 20,
+            "expected anti-aliased silhouette pixels, got {partial}"
+        );
         assert!(
             rgba.as_chunks::<4>()
                 .0
@@ -1921,7 +1935,10 @@ mod tests {
                 );
             }
         }
-        assert!(checked > 500, "expected opaque checker pixels, got {checked}");
+        assert!(
+            checked > 500,
+            "expected opaque checker pixels, got {checked}"
+        );
     }
 
     #[test]
@@ -1938,7 +1955,10 @@ mod tests {
         viewer.update_camera(1.0 / 60.0, None, 0.0);
         assert!(viewer.user_yaw > yaw_at_release);
         assert!(viewer.yaw_velocity.abs() < release_velocity.abs());
-        assert!(viewer.auto_yaw > auto_before, "auto-rotation stays continuous");
+        assert!(
+            viewer.auto_yaw > auto_before,
+            "auto-rotation stays continuous"
+        );
 
         for _ in 0..600 {
             viewer.update_camera(1.0 / 60.0, None, 0.0);
@@ -2039,11 +2059,10 @@ mod tests {
             depth.iter().all(|d| d.is_infinite()),
             "transparent skin must not write model depth"
         );
-        let top_pixel = rgba[((params.height / 8) * params.width + params.width / 2) * 4..][..3]
-            .to_vec();
-        let bottom_pixel = rgba
-            [((params.height * 9 / 10) * params.width + params.width / 2) * 4..][..3]
-            .to_vec();
+        let top_pixel =
+            rgba[((params.height / 8) * params.width + params.width / 2) * 4..][..3].to_vec();
+        let bottom_pixel =
+            rgba[((params.height * 9 / 10) * params.width + params.width / 2) * 4..][..3].to_vec();
         assert_ne!(
             top_pixel, bottom_pixel,
             "ground/shadow band should differ from the upper backdrop"
